@@ -375,27 +375,46 @@ static struct layer_weights get_layer_weights(uint32_t layer)
 	return w;
 }
 
-static void pack_matrix(uint8_t *packed, const uint8_t *src, uint64_t m, uint64_t k,
-			uint32_t tid, uint32_t nt)
+static uint8_t *g_pack_scratch;
+static uint64_t g_pack_scratch_stride;
+
+/* Repack 4 rows x k columns in-place. Reads the entire tile into a scratch
+ * buffer first, then writes all interleaved quads back to the same location.
+ * This avoids the overlap problem where writing quad N's output would corrupt
+ * quad N+1's input data. */
+static void pack_matrix_into(uint8_t *dst, const uint8_t *src, uint64_t m, uint64_t k,
+			     uint32_t tid, uint32_t nt)
 {
 	const uint64_t stride = k + k / 16;
 	const uint64_t tiles = m / 4;
 	const uint64_t start = tiles * tid / nt;
 	const uint64_t end = tiles * (tid + 1) / nt;
-	uint8_t *dst = packed + (src - g_llm.model_base) + start * 4 * stride;
+	const uint64_t quads = k / 128;
+	uint8_t *base = dst + start * 4 * stride;
 	src += start * 4 * stride;
 
-	for (uint64_t tile = start; tile < end; tile++, src += 4 * stride) {
-		const uint8_t *rows[] = {src, src + stride, src + 2 * stride, src + 3 * stride};
-		for (uint64_t quad = 0; quad < k / 128; quad++) {
-			/* Eight four-row SDOT operands per block, followed by four scale vectors. */
+	uint8_t *tmp_buf = g_pack_scratch + tid * g_pack_scratch_stride;
+
+	for (uint64_t tile = 0; tile < end - start;
+	     tile++, base += 4 * stride, src += 4 * stride) {
+		uint8_t *tmp = tmp_buf;
+
+		/* Phase 1: copy the entire 4-row tile into scratch */
+		for (uint64_t row = 0; row < 4; row++) {
+			memcpy(tmp + row * stride, src + row * stride, stride);
+		}
+
+		/* Phase 2: repack from scratch and write back to base */
+		for (uint64_t quad = 0; quad < quads; quad++) {
+			uint8_t *dst = base + quad * 544;
+
 			for (uint64_t block = 0; block < 4; block++) {
-				uint64_t off = quad * 128 + block * 32;
-				for (uint64_t half = 0; half < 2; half++, off += 16) {
-					int32x4_t a = vreinterpretq_s32_u8(vld1q_u8(rows[0] + off));
-					int32x4_t b = vreinterpretq_s32_u8(vld1q_u8(rows[1] + off));
-					int32x4_t c = vreinterpretq_s32_u8(vld1q_u8(rows[2] + off));
-					int32x4_t d = vreinterpretq_s32_u8(vld1q_u8(rows[3] + off));
+				uint64_t col = block * 32;
+				for (uint64_t half = 0; half < 2; half++, col += 16) {
+					int32x4_t a = vreinterpretq_s32_u8(vld1q_u8(tmp + 0 * stride + quad * 128 + col));
+					int32x4_t b = vreinterpretq_s32_u8(vld1q_u8(tmp + 1 * stride + quad * 128 + col));
+					int32x4_t c = vreinterpretq_s32_u8(vld1q_u8(tmp + 2 * stride + quad * 128 + col));
+					int32x4_t d = vreinterpretq_s32_u8(vld1q_u8(tmp + 3 * stride + quad * 128 + col));
 					int64x2_t ab0 = vreinterpretq_s64_s32(vzip1q_s32(a, b));
 					int64x2_t cd0 = vreinterpretq_s64_s32(vzip1q_s32(c, d));
 					int64x2_t ab1 = vreinterpretq_s64_s32(vzip2q_s32(a, b));
@@ -409,31 +428,33 @@ static void pack_matrix(uint8_t *packed, const uint8_t *src, uint64_t m, uint64_
 				}
 			}
 			for (uint64_t block = 0; block < 4; block++) {
-				uint64_t off = k + quad * 8 + block * 2;
 				for (uint64_t row = 0; row < 4; row++) {
-					memcpy(dst + 512 + block * 8 + row * 2, rows[row] + off, 2);
+					memcpy(dst + 512 + block * 8 + row * 2,
+					       tmp + row * stride + k + quad * 8 + block * 2, 2);
 				}
 			}
-			dst += 544;
 		}
 	}
 }
 
-static void pack_weights(void *arg, uint32_t tid, uint32_t nt)
+static void pack_weights_inplace(void *arg, uint32_t tid, uint32_t nt)
 {
-	uint8_t *packed = arg;
+	ARG_UNUSED(arg);
 	uint64_t dim = g_llm.dim;
 	uint64_t hidden = g_llm.hidden_dim;
 	uint64_t q_dim = g_llm.q_dim;
 
 	for (uint32_t layer = 0; layer < g_llm.n_layers; layer++) {
 		struct layer_weights w = get_layer_weights(layer);
-		pack_matrix(packed, w.qkv, q_dim + 2 * g_llm.kv_dim, dim, tid, nt);
-		pack_matrix(packed, w.o, dim, q_dim, tid, nt);
-		pack_matrix(packed, w.gate_up, 2 * hidden, dim, tid, nt);
-		pack_matrix(packed, w.down, dim, hidden, tid, nt);
+		pack_matrix_into((uint8_t *)w.qkv, w.qkv, q_dim + 2 * g_llm.kv_dim,
+				 dim, tid, nt);
+		pack_matrix_into((uint8_t *)w.o, w.o, dim, q_dim, tid, nt);
+		pack_matrix_into((uint8_t *)w.gate_up, w.gate_up, 2 * hidden,
+				 dim, tid, nt);
+		pack_matrix_into((uint8_t *)w.down, w.down, dim, hidden, tid, nt);
 	}
-	pack_matrix(packed, g_llm.emb_ptr, g_llm.vocab_size, dim, tid, nt);
+	pack_matrix_into(g_llm.packed_emb, g_llm.emb_ptr, g_llm.vocab_size, dim,
+			 tid, nt);
 }
 
 static void enable_sme_worker(void *arg, uint32_t tid, uint32_t nt)
@@ -445,14 +466,29 @@ static void enable_sme_worker(void *arg, uint32_t tid, uint32_t nt)
 
 void llm_prepare_weights(uint64_t arena_max_size)
 {
-	if (!g_llm.fp16_scales || g_llm.model_size > arena_max_size - g_llm.arena_size) {
+	if (!g_llm.fp16_scales) {
 		return;
 	}
 
-	uint8_t *packed = g_llm.arena_base + g_llm.arena_size;
-	tp_run_parallel(pack_weights, packed);
-	g_llm.packed_weights = packed;
-	g_llm.arena_size += g_llm.model_size;
+	uint64_t max_k = MAX(g_llm.hidden_dim, MAX(g_llm.q_dim, g_llm.dim));
+	uint64_t tile_bytes = align128(4ULL * (max_k + max_k / 16ULL));
+	uint64_t scratch_bytes = (uint64_t)tp_get_threads() * tile_bytes;
+	uint64_t off = align128(g_llm.arena_size);
+	uint64_t emb_bytes = (uint64_t)g_llm.vocab_size *
+			     (g_llm.dim + g_llm.dim / 16ULL);
+	uint64_t emb_off = align128(off + scratch_bytes);
+
+	if (off > arena_max_size || scratch_bytes > arena_max_size - off ||
+	    emb_off > arena_max_size || emb_bytes > arena_max_size - emb_off) {
+		return;
+	}
+
+	g_pack_scratch = g_llm.arena_base + off;
+	g_pack_scratch_stride = tile_bytes;
+	g_llm.packed_emb = g_llm.arena_base + emb_off;
+	g_llm.arena_size = emb_off + emb_bytes;
+	tp_run_parallel(pack_weights_inplace, NULL);
+	g_llm.packed_weights = g_llm.model_base;
 
 	if (IS_ENABLED(CONFIG_LLM_SME_PREFILL) && g_llm.prefill_x) {
 		uint64_t max_k = MAX(g_llm.hidden_dim, MAX(g_llm.q_dim, g_llm.dim));
@@ -670,7 +706,7 @@ static inline void compute_output_logits(float *x, const float *residual, bool p
 			lm_candidates[t].index = UINT32_MAX;
 		}
 		const struct tp_matmul_desc head = {
-			.W = g_llm.emb_ptr, .out = logits, .K = dim,
+			.W = g_llm.packed_emb, .out = logits, .K = dim,
 			.units = g_llm.vocab_size / DECODE_BLOCK_ROWS, .n_pieces = 1,
 			.piece_rows = {DECODE_BLOCK_ROWS},
 			.epilogue = lm_head_epilogue, .epilogue_arg = logits,
@@ -685,7 +721,7 @@ static inline void compute_output_logits(float *x, const float *residual, bool p
 			}
 		}
 	} else {
-		tp_matmul_q8_0(g_llm.emb_ptr, x, logits, g_llm.vocab_size, dim);
+		tp_matmul_q8_0(g_llm.packed_emb, x, logits, g_llm.vocab_size, dim);
 		selection_start = prof ? k_cycle_get_64() : 0;
 		best = llm_sample_greedy(logits, g_llm.vocab_size);
 	}
@@ -762,7 +798,7 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 			/* The fused qkv job slices KV groups, which matches a slice of the q rows */
 			tp_set_next(get_layer_weights(l + 1U).qkv, q_dim, dim);
 		} else if (compute_logits) {
-			tp_set_next(g_llm.emb_ptr, g_llm.vocab_size, dim);
+			tp_set_next(g_llm.packed_emb, g_llm.vocab_size, dim);
 		} else {
 			tp_set_next(NULL, 0, 0);
 		}

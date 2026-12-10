@@ -106,20 +106,20 @@
 		/*
 		 * 2 GiB QEMU guest RAM layout (0x40000000 .. 0xC0000000):
 		 *   sram0     : 0x40000000 .. 0x48000000 (128 MiB, Zephyr kernel)
-		 *   arena_mem : 0x48000000 .. 0x90000000 (1152 MiB, KV-cache + scratch, 2 MiB blocks)
-		 *   model_mem : 0x90000000 .. 0xC0000000 (768 MiB, .asmbin v2 weights, 2 MiB blocks)
+		 *   arena_mem : 0x48000000 .. 0x70000000 (640 MiB, KV-cache + scratch, 2 MiB blocks)
+		 *   model_mem : 0x70000000 .. 0xA0000000 (768 MiB, .asmbin v2 weights, 2 MiB blocks)
 		 */
 		arena_mem: memory@48000000 {
 			compatible = "zephyr,memory-region";
-			reg = <0x0 0x48000000 0x0 0x48000000>;
+			reg = <0x0 0x48000000 0x0 0x28000000>;
 			zephyr,memory-region = "LLM_ARENA";
 			zephyr,memory-attr = <( DT_MEM_CACHEABLE | DT_MEM_ARM64(ATTR_ARM64_CACHE_WB) )>;
 			status = "okay";
 		};
 
-		model_mem: memory@90000000 {
+		model_mem: memory@70000000 {
 			compatible = "zephyr,memory-region";
-			reg = <0x0 0x90000000 0x0 0x30000000>;
+			reg = <0x0 0x70000000 0x0 0x30000000>;
 			zephyr,memory-region = "LLM_MODEL";
 			zephyr,memory-attr = <( DT_MEM_CACHEABLE | DT_MEM_ARM64(ATTR_ARM64_CACHE_WB) )>;
 			status = "okay";

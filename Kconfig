@@ -4,7 +4,7 @@ menu "LLM ARM64 Zephyr Engine"
 
 config LLM_MODEL_PHYS_ADDR
 	hex "Physical address where .asmbin weights are preloaded"
-	default 0x90000000
+	default 0x70000000
 
 config LLM_MODEL_MAX_SIZE
 	hex "Maximum reserved size of model region"
@@ -16,7 +16,7 @@ config LLM_ARENA_PHYS_ADDR
 
 config LLM_ARENA_MAX_SIZE
 	hex "Maximum reserved size of arena region"
-	default 0x48000000
+	default 0x28000000
 
 config LLM_DEFAULT_CTX
 	int "Default maximum KV-cache context length"

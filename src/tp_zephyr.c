@@ -174,7 +174,9 @@ static void matmul_range(uint64_t r0, uint64_t r1, uint32_t tid)
 	if (g_llm.packed_weights && (r0 & row_mask) == 0) {
 		uint64_t end = r1 & ~row_mask;
 		if (r0 < end) {
-			const uint8_t *packed = g_llm.packed_weights + (W - g_llm.model_base);
+			const uint8_t *packed = W == g_llm.packed_emb
+				? W
+				: g_llm.packed_weights + (W - g_llm.model_base);
 			if (use_sme) {
 				sme_matmul_range(packed, r0, end);
 			} else if (batch) {
@@ -219,7 +221,10 @@ static bool prefetch_step(const uint8_t *W, uint64_t M, uint64_t K, uint32_t tid
 	if (*off >= len) {
 		return false;
 	}
-	const uint8_t *p = g_llm.packed_weights + (W - g_llm.model_base) + r0 * stride + *off;
+	const uint8_t *base = W == g_llm.packed_emb
+		? W
+		: g_llm.packed_weights + (W - g_llm.model_base);
+	const uint8_t *p = base + r0 * stride + *off;
 	for (uint32_t i = 0; i < TP_PREFETCH_LINES; i++) {
 		__asm__ volatile("prfm pldl2keep, [%0]" :: "r"(p + i * 128U));
 	}

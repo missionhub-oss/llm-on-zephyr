@@ -93,6 +93,7 @@ typedef struct {
 	const uint8_t       *layers_ptr;
 	const float         *final_norm_ptr;
 	const uint8_t       *packed_weights;
+	uint8_t             *packed_emb;
 
 	uint32_t dim;
 	uint32_t hidden_dim;
