@@ -1,0 +1,8 @@
+board:
+  name: atk_dlrk3588
+  full_name: ATK-DLRK3588
+  vendor: alientek
+  socs:
+    - name: rk3588
+      variants:
+        - name: smp

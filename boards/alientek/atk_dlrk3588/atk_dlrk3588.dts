@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/dts-v1/;
+
+#include <arm64/rockchip/rk3588.dtsi>
+#include <common/mem.h>
+
+/ {
+	model = "ALIENTEK ATK-DLRK3588";
+	compatible = "alientek,atk-dlrk3588", "rockchip,rk3588";
+
+	chosen {
+		zephyr,console = &uart2;
+		zephyr,shell-uart = &uart2;
+		zephyr,sram = &dram;
+	};
+
+	/* RAM boot window outside the vendor DTB's CMA reservation. */
+	dram: memory@20000000 {
+		compatible = "mmio-sram";
+		device_type = "memory";
+		reg = <0x20000000 DT_SIZE_M(16)>;
+	};
+};
+
+&uart2 {
+	/* The vendor U-Boot initializes UART2 pinmux and uses the 24 MHz clock. */
+	clock-frequency = <24000000>;
+	current-speed = <1500000>;
+	status = "okay";
+};

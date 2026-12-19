@@ -436,12 +436,14 @@ static void pack_weights(void *arg, uint32_t tid, uint32_t nt)
 	pack_matrix(packed, g_llm.emb_ptr, g_llm.vocab_size, dim, tid, nt);
 }
 
+#ifdef CONFIG_LLM_SME_PREFILL
 static void enable_sme_worker(void *arg, uint32_t tid, uint32_t nt)
 {
 	ARG_UNUSED(nt);
 	bool *supported = arg;
 	supported[tid] = sme_enable_arm64();
 }
+#endif
 
 void llm_prepare_weights(uint64_t arena_max_size)
 {
@@ -454,7 +456,8 @@ void llm_prepare_weights(uint64_t arena_max_size)
 	g_llm.packed_weights = packed;
 	g_llm.arena_size += g_llm.model_size;
 
-	if (IS_ENABLED(CONFIG_LLM_SME_PREFILL) && g_llm.prefill_x) {
+#ifdef CONFIG_LLM_SME_PREFILL
+	if (g_llm.prefill_x) {
 		uint64_t max_k = MAX(g_llm.hidden_dim, MAX(g_llm.q_dim, g_llm.dim));
 		uint64_t off = align128(g_llm.arena_size);
 		uint64_t size = (max_k / 32) * sizeof(struct sme_input_block);
@@ -471,6 +474,7 @@ void llm_prepare_weights(uint64_t arena_max_size)
 		g_llm.prefill_sme = (struct sme_input_block *)(g_llm.arena_base + off);
 		g_llm.arena_size = off + size;
 	}
+#endif
 }
 
 static void attention_values(float *out, const float *values, const float *scores, uint32_t hd,
@@ -786,14 +790,15 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 }
 
 /*
- * One decode step runs with IRQs masked on CPU 0; pending interrupts (shell UART poll
- * timer, IPIs) are serviced between tokens, so a step is never split by guest work.
+ * On HVF, keep guest timer and IPI work between decode steps.
  */
 void llm_forward(uint32_t token_id, uint32_t pos, bool compute_logits)
 {
-	unsigned int key = arch_irq_lock();
+	unsigned int key = IS_ENABLED(CONFIG_LLM_HVF) ? arch_irq_lock() : 0;
 	forward_step(token_id, pos, compute_logits);
-	arch_irq_unlock(key);
+	if (IS_ENABLED(CONFIG_LLM_HVF)) {
+		arch_irq_unlock(key);
+	}
 }
 
 /* Per-layer state shared by the parallel stages of one prefill batch */
@@ -976,10 +981,11 @@ void llm_prefill(const uint32_t *tokens, uint32_t count)
 		if (batch == 1) {
 			llm_forward(*tokens, g_llm.kv_pos, last);
 		} else {
-			/* Same IRQ shielding as a decode step, released between batches */
-			unsigned int key = arch_irq_lock();
+			unsigned int key = IS_ENABLED(CONFIG_LLM_HVF) ? arch_irq_lock() : 0;
 			prefill_batch(tokens, batch, g_llm.kv_pos, last);
-			arch_irq_unlock(key);
+			if (IS_ENABLED(CONFIG_LLM_HVF)) {
+				arch_irq_unlock(key);
+			}
 		}
 		g_llm.kv_pos += batch;
 		tokens += batch;

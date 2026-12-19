@@ -3,6 +3,9 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "llm_engine.h"
+#ifdef CONFIG_LLM_RK3588
+#include "rk3588.h"
+#endif
 
 #define TP_WORKER_STACK_SIZE 8192
 #define TP_CACHE_LINE        128
@@ -85,7 +88,7 @@ static inline uint64_t lse_fetch_add_u64(uint64_t *ptr, uint64_t val)
 {
 	uint64_t prev;
 	__asm__ volatile(
-		".arch armv8.1-a\n"
+		".arch_extension lse\n"
 		"ldadd %[val], %[prev], [%[ptr]]\n"
 		: [prev] "=&r"(prev), "+m"(*ptr)
 		: [val] "r"(val), [ptr] "r"(ptr)
@@ -134,6 +137,7 @@ static inline void compute_static_slice(uint64_t total, uint32_t tid, uint32_t n
 	}
 }
 
+#ifdef CONFIG_LLM_SME_PREFILL
 static void sme_matmul_range(const uint8_t *packed, uint64_t r0, uint64_t r1)
 {
 	_Alignas(64) float pairs[SME_MAX_ROWS / 4][LLM_SME_TOKENS][4];
@@ -159,6 +163,7 @@ static void sme_matmul_range(const uint8_t *packed, uint64_t r0, uint64_t r1)
 		}
 	}
 }
+#endif
 
 static void matmul_range(uint64_t r0, uint64_t r1, uint32_t tid)
 {
@@ -169,14 +174,16 @@ static void matmul_range(uint64_t r0, uint64_t r1, uint32_t tid)
 	const uint64_t nb = K / 32ULL;
 	float *out = g_job.out;
 
-	bool use_sme = tid < g_job.sme_workers;
+	bool use_sme = IS_ENABLED(CONFIG_LLM_SME_PREFILL) && tid < g_job.sme_workers;
 	uint64_t row_mask = use_sme ? 7U : 3U;
 	if (g_llm.packed_weights && (r0 & row_mask) == 0) {
 		uint64_t end = r1 & ~row_mask;
 		if (r0 < end) {
 			const uint8_t *packed = g_llm.packed_weights + (W - g_llm.model_base);
 			if (use_sme) {
+#ifdef CONFIG_LLM_SME_PREFILL
 				sme_matmul_range(packed, r0, end);
+#endif
 			} else if (batch) {
 				/* xs holds [group][block][4] scales for the grouped kernel */
 				for (uint32_t g = 0; g < batch / PREFILL_GROUP; g++) {
@@ -274,10 +281,9 @@ static void tp_worker_entry(void *p1, void *p2, void *p3)
 	for (;;) {
 		k_sem_take(&g_worker_sems[tid], K_FOREVER);
 		/*
-		 * Pinned cooperative workers never block while active, so the whole session runs
-		 * with IRQs masked: no guest timer or IPI work lands on CPUs 1..N-1 mid-inference.
+		 * On HVF, keep guest timer and IPI work outside the active worker session.
 		 */
-		unsigned int irq_key = arch_irq_lock();
+		unsigned int irq_key = IS_ENABLED(CONFIG_LLM_HVF) ? arch_irq_lock() : 0;
 
 		for (;;) {
 			uint64_t cur_gen;
@@ -317,11 +323,13 @@ static void tp_worker_entry(void *p1, void *p2, void *p3)
 				}
 			}
 		}
-		arch_irq_unlock(irq_key);
+		if (IS_ENABLED(CONFIG_LLM_HVF)) {
+			arch_irq_unlock(irq_key);
+		}
 	}
 }
 
-void tp_init(uint32_t max_threads)
+int tp_init(uint32_t max_threads)
 {
 	uint32_t cpus = arch_num_cpus();
 
@@ -348,10 +356,25 @@ void tp_init(uint32_t max_threads)
 					      (void *)(uintptr_t)i, NULL, NULL,
 					      K_PRIO_COOP(2), 0, K_FOREVER);
 #ifdef CONFIG_SCHED_CPU_MASK
-		k_thread_cpu_pin(tid, (int)i);
+#ifdef CONFIG_LLM_RK3588
+		int cpu = llm_rk3588_cpu(i);
+#else
+		int cpu = (int)i;
+#endif
+		int err = k_thread_cpu_pin(tid, cpu);
+
+		if (err) {
+			for (uint32_t j = 1; j <= i; ++j) {
+				k_thread_abort(&g_worker_threads[j]);
+			}
+			g_max_threads = 1;
+			g_cur_threads = 1;
+			return err;
+		}
 #endif
 		k_thread_start(tid);
 	}
+	return 0;
 }
 
 void tp_set_threads(uint32_t n_threads)
@@ -589,6 +612,7 @@ static void quant_batch_work(void *arg, uint32_t tid, uint32_t nt)
 	}
 }
 
+#ifdef CONFIG_LLM_SME_PREFILL
 static void quant_sme_work(void *arg, uint32_t tid, uint32_t nt)
 {
 	const struct quant_batch *qb = arg;
@@ -636,6 +660,7 @@ static void quant_sme_work(void *arg, uint32_t tid, uint32_t nt)
 		}
 	}
 }
+#endif
 
 void tp_matmul_q8_0_batch(const void *W, const float *x, uint64_t ldx, float *out, uint64_t ldo,
 			  uint64_t M, uint64_t K, uint32_t count)
@@ -652,12 +677,20 @@ void tp_matmul_q8_0_batch(const void *W, const float *x, uint64_t ldx, float *ou
 
 	struct tp_matmul_desc d = plain_desc(W, out, M, K);
 
+	uint32_t sme_workers = 0;
+	void (*quantize)(void *, uint32_t, uint32_t) = quant_batch_work;
+#ifdef CONFIG_LLM_SME_PREFILL
 	bool use_sme = g_llm.prefill_sme && count >= 6 && count <= LLM_SME_TOKENS && K <= 4096;
 	/* Keep two workers on NEON at 4T to limit contention for the matrix unit. */
-	uint32_t sme_workers = use_sme ? MIN(g_cur_threads, 2U) : 0;
+	sme_workers = use_sme ? MIN(g_cur_threads, 2U) : 0;
 	qb.mix_sme = sme_workers > 0 && sme_workers < g_cur_threads;
+	if (use_sme) {
+		quantize = quant_sme_work;
+	}
+#endif
 	uint64_t tq0 = g_pprof.enabled ? k_cycle_get_64() : 0;
-	tp_run_parallel(use_sme ? quant_sme_work : quant_batch_work, &qb);
+
+	tp_run_parallel(quantize, &qb);
 	if (g_pprof.enabled) {
 		g_pprof.cyc[PF_QUANT] += k_cycle_get_64() - tq0;
 	}

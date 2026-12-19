@@ -2,10 +2,17 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(llm_on_zephyr)
 
+if(CONFIG_BOARD_ATK_DLRK3588 AND NOT CONFIG_LLM_RK3588)
+  message(FATAL_ERROR "Use -b atk_dlrk3588/rk3588/smp for llm-on-zephyr on ATK-DLRK3588")
+endif()
+
+if(CONFIG_LLM_RK3588 AND (NOT CONFIG_SMP OR NOT CONFIG_SCHED_CPU_MASK))
+  message(FATAL_ERROR "The RK3588 inference engine requires "
+                      "CONFIG_SMP=y and CONFIG_SCHED_CPU_MASK=y")
+endif()
+
 target_sources(app PRIVATE
-  src/hvf_boot.c
   src/kernels_arm64.S
-  src/sme_arm64.S
   src/tp_zephyr.c
   src/tokenizer.c
   src/transformer.c
@@ -14,5 +21,11 @@ target_sources(app PRIVATE
 
 target_compile_options(app PRIVATE -O3)
 
-# Override z_arm64_el_highest_init so macOS HVF does not trap on write_cntfrq_el0.
-zephyr_ld_options(-Wl,--wrap=z_arm64_el_highest_init)
+target_sources_ifdef(CONFIG_LLM_SME_PREFILL app PRIVATE src/sme_arm64.S)
+target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/rk3588.c)
+
+if(CONFIG_LLM_HVF)
+  # macOS HVF traps writes to CNTFRQ_EL0.
+  target_sources(app PRIVATE src/hvf_boot.c)
+  zephyr_ld_options(-Wl,--wrap=z_arm64_el_highest_init)
+endif()
