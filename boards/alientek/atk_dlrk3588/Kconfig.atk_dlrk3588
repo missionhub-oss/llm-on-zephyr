@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_ATK_DLRK3588
+	select SOC_RK3588

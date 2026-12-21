@@ -217,7 +217,7 @@ void matmul_q8_0_sme_arm64(const uint8_t *weights, const struct sme_input_block 
 			   float *out, uint64_t K, uint64_t rows);
 
 /* Thread pool (src/tp_zephyr.c) */
-void tp_init(uint32_t max_threads);
+int tp_init(uint32_t max_threads);
 void tp_set_threads(uint32_t n_threads);
 uint32_t tp_get_threads(void);
 void tp_enter_active(void);

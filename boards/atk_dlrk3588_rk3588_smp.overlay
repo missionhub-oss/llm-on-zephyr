@@ -1,0 +1,17 @@
+#include <zephyr/dt-bindings/memory-attr/memory-attr-arm64.h>
+
+/ {
+	llm_arena: memory@40000000 {
+		compatible = "zephyr,memory-region";
+		reg = <0x40000000 0x48000000>;
+		zephyr,memory-region = "LLM_ARENA";
+		zephyr,memory-attr = <DT_MEM_ARM64_MMU_NORMAL>;
+	};
+
+	llm_model: memory@90000000 {
+		compatible = "zephyr,memory-region";
+		reg = <0x90000000 0x30000000>;
+		zephyr,memory-region = "LLM_MODEL";
+		zephyr,memory-attr = <DT_MEM_ARM64_MMU_NORMAL>;
+	};
+};

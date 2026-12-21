@@ -77,6 +77,8 @@ flowchart LR
 
 ## Quick Start
 
+For physical RK3588 hardware, see the [ATK-DLRK3588 board guide](docs/atk-dlrk3588.md).
+
 ```bash
 # 1. Initialize workspace with west
 west init -m https://github.com/zevorn/llm-on-zephyr --mr main zephyr-llm-ws
