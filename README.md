@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>zllm</h1>
+<h1>zLLM</h1>
 
 <p><strong>A lightweight, high-performance LLM inference engine for Zephyr RTOS.</strong><br/>
 Qwen3-0.6B (Q8_0) on ARM64 SMP with hand-tuned <code>NEON SDOT</code>, <code>SME2 SMOPA</code> &amp; RK3588 <code>RKNPU2</code> kernels</p>
