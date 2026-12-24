@@ -1,0 +1,274 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: zllm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  ZEPHYR_SDK_VERSION: "1.0.1"
+  PM_QEMU_REPO: "https://github.com/processmission/qemu.git"
+  PM_QEMU_BRANCH: "devel"
+
+jobs:
+  python-tests:
+    name: Python verification tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile-check Python scripts and tests
+        run: python3 -m py_compile scripts/*.py tests/*.py
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  build-zephyr:
+    name: Build Zephyr boards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: workspace/llm-on-zephyr
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: workspace/llm-on-zephyr/west.yml
+
+      - name: Restore Zephyr SDK cache
+        id: cache-sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/zephyr-sdk-${{ env.ZEPHYR_SDK_VERSION }}
+          key: zephyr-sdk-${{ env.ZEPHYR_SDK_VERSION }}-aarch64-v1
+
+      - name: Install Zephyr SDK (aarch64 minimal)
+        if: steps.cache-sdk.outputs.cache-hit != 'true'
+        run: |
+          SDK_DIR="$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
+          BASE_URL="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZEPHYR_SDK_VERSION}"
+          wget -q "${BASE_URL}/zephyr-sdk-${ZEPHYR_SDK_VERSION}_linux-x86_64_minimal.tar.xz"
+          tar -xf "zephyr-sdk-${ZEPHYR_SDK_VERSION}_linux-x86_64_minimal.tar.xz" -C "$HOME"
+          rm -f "zephyr-sdk-${ZEPHYR_SDK_VERSION}_linux-x86_64_minimal.tar.xz"
+          "${SDK_DIR}/setup.sh" -t aarch64-zephyr-elf -h -c
+
+      - name: Save Zephyr SDK cache
+        if: steps.cache-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/zephyr-sdk-${{ env.ZEPHYR_SDK_VERSION }}
+          key: zephyr-sdk-${{ env.ZEPHYR_SDK_VERSION }}-aarch64-v1
+
+      - name: Ensure host build tools and west
+        run: |
+          MISSING=()
+          command -v cmake >/dev/null 2>&1 || MISSING+=(cmake)
+          command -v ninja >/dev/null 2>&1 || MISSING+=(ninja-build)
+          command -v dtc >/dev/null 2>&1 || MISSING+=(device-tree-compiler)
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${MISSING[@]}"
+          fi
+          python3 -m pip install --quiet west
+
+      - name: Restore West workspace cache
+        id: cache-west
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            workspace/.west
+            workspace/zephyr
+            workspace/modules
+          key: west-${{ hashFiles('workspace/llm-on-zephyr/west.yml') }}-v1
+
+      - name: Fetch Zephyr via West
+        if: steps.cache-west.outputs.cache-hit != 'true'
+        working-directory: workspace
+        run: |
+          west init -l llm-on-zephyr
+          west update --narrow -o=--depth=1
+
+      - name: Save West workspace cache
+        if: steps.cache-west.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            workspace/.west
+            workspace/zephyr
+            workspace/modules
+          key: west-${{ hashFiles('workspace/llm-on-zephyr/west.yml') }}-v1
+
+      - name: Install Zephyr Python build dependencies
+        run: python3 -m pip install --quiet -r workspace/zephyr/scripts/requirements-base.txt
+
+      - name: Build rock_5b_plus/rk3588/smp (RKNPU + IRQ + selftest)
+        working-directory: workspace
+        run: |
+          export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
+          west build -p always -b rock_5b_plus/rk3588/smp \
+            -d build/rock_5b_plus llm-on-zephyr -- \
+            -DCONFIG_LLM_RKNPU=y \
+            -DCONFIG_LLM_RKNPU_IRQ=y \
+            -DCONFIG_LLM_DECODE_EXPERIMENTS=y \
+            -DCONFIG_LLM_AUTO_SELFTEST=y
+
+      - name: Build atk_dlrk3588/rk3588/smp
+        working-directory: workspace
+        run: |
+          export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
+          west build -p always -b atk_dlrk3588/rk3588/smp \
+            -d build/atk_dlrk3588 llm-on-zephyr -- \
+            -DBOARD_ROOT="$PWD/llm-on-zephyr"
+
+      - name: Build qemu_cortex_a53/qemu_cortex_a53/smp (CPU selftest)
+        working-directory: workspace
+        run: |
+          export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
+          west build -p always -b qemu_cortex_a53/qemu_cortex_a53/smp \
+            -d build/qemu_cortex_a53 llm-on-zephyr -- \
+            -DCONFIG_LLM_SME_PREFILL=n \
+            -DCONFIG_LLM_AUTO_SELFTEST=y
+
+      - name: Upload test ELF artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zllm-selftest-elfs
+          path: |
+            workspace/build/rock_5b_plus/zephyr/zephyr.elf
+            workspace/build/qemu_cortex_a53/zephyr/zephyr.elf
+          retention-days: 5
+
+  qemu-operator-tests:
+    name: QEMU ROCK 5B / 5B+ RKNPU & CPU operator tests
+    needs: build-zephyr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built ELF artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: zllm-selftest-elfs
+          path: artifacts
+
+      - name: Resolve processmission/qemu devel commit
+        id: pm-qemu
+        run: |
+          SHA=$(git ls-remote "${PM_QEMU_REPO}" "refs/heads/${PM_QEMU_BRANCH}" | awk '{print $1}')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "processmission/qemu ${PM_QEMU_BRANCH} = ${SHA}"
+
+      - name: Restore processmission/qemu binary cache
+        id: cache-qemu
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/pm-qemu-bin
+          key: pm-qemu-aarch64-${{ steps.pm-qemu.outputs.sha }}-v1
+
+      - name: Ensure QEMU runtime shared libraries (cache hit)
+        if: steps.cache-qemu.outputs.cache-hit == 'true'
+        run: |
+          if ldd "$HOME/pm-qemu-bin/qemu-system-aarch64" | grep -q 'not found'; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              libfdt1 libglib2.0-0t64 libpixman-1-0 zlib1g
+          fi
+
+      - name: Restore ccache for processmission/qemu build
+        id: cache-ccache
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: pm-qemu-ccache-${{ steps.pm-qemu.outputs.sha }}-${{ github.run_id }}
+          restore-keys: |
+            pm-qemu-ccache-${{ steps.pm-qemu.outputs.sha }}-
+            pm-qemu-ccache-
+
+      - name: Install QEMU build dependencies
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ccache libfdt-dev libglib2.0-dev libpixman-1-dev meson \
+            ninja-build pkg-config python3-venv zlib1g-dev
+
+      - name: Build processmission/qemu (aarch64-softmmu)
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        run: |
+          export PATH="/usr/lib/ccache:$PATH"
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_MAXSIZE="1G"
+          mkdir -p "$CCACHE_DIR" pm-qemu-build ~/pm-qemu-bin
+          git clone --depth 1 --branch "${PM_QEMU_BRANCH}" "${PM_QEMU_REPO}" pm-qemu-src
+          (
+            cd pm-qemu-build
+            ../pm-qemu-src/configure \
+              --target-list=aarch64-softmmu \
+              --disable-docs \
+              --disable-werror \
+              --disable-slirp \
+              --disable-gtk \
+              --disable-sdl \
+              --disable-vnc \
+              --disable-capstone \
+              --disable-user
+            ninja qemu-system-aarch64
+          )
+          cp pm-qemu-build/qemu-system-aarch64 ~/pm-qemu-bin/qemu-system-aarch64
+          ccache -s
+          rm -rf pm-qemu-src pm-qemu-build
+
+      - name: Save processmission/qemu binary cache
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/pm-qemu-bin
+          key: pm-qemu-aarch64-${{ steps.pm-qemu.outputs.sha }}-v1
+
+      - name: Save ccache for processmission/qemu
+        if: steps.cache-qemu.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: pm-qemu-ccache-${{ steps.pm-qemu.outputs.sha }}-${{ github.run_id }}
+
+      - name: Run CPU + 3-core RKNPU2 operator tests on rock-5b-plus
+        run: |
+          python3 scripts/run_qemu_ci.py \
+            --qemu "$HOME/pm-qemu-bin/qemu-system-aarch64" \
+            --machine rock-5b-plus \
+            --elf artifacts/rock_5b_plus/zephyr/zephyr.elf \
+            --expect-passed 16 \
+            --require-npu
+
+      - name: Run CPU + 3-core RKNPU2 operator tests on rock-5b
+        run: |
+          python3 scripts/run_qemu_ci.py \
+            --qemu "$HOME/pm-qemu-bin/qemu-system-aarch64" \
+            --machine rock-5b \
+            --elf artifacts/rock_5b_plus/zephyr/zephyr.elf \
+            --expect-passed 16 \
+            --require-npu
+
+      - name: Run ARM64 CPU operator tests on qemu_cortex_a53 (virt)
+        run: |
+          python3 scripts/run_qemu_ci.py \
+            --qemu "$HOME/pm-qemu-bin/qemu-system-aarch64" \
+            --machine virt \
+            --elf artifacts/qemu_cortex_a53/zephyr/zephyr.elf \
+            --expect-passed 6
