@@ -221,17 +221,18 @@ Load the model and select the dense mode before starting a capture. The
 inference thread handles the following shell commands in order.
 
 ```text
-llm npu dense w4a8-mix
-llm npu trace on
-llm measure 1 1
-llm npu trace off
-llm npu trace summary
-llm npu trace dump
+zllm npu dense w4a8-mix
+zllm npu trace on
+zllm measure 1 1
+zllm npu trace off
+zllm npu trace summary
+zllm npu trace dump
 ```
 
 Tracing starts disabled. Each `on` starts a new capture. The ring retains
-the latest 4096 events in completion order. Use `dump 256` to print only
-the latest 256. Each record contains `TR ts_us dur_us track op layer arg`.
+the latest 4096 events in completion order. Use `status` to inspect ring
+occupancy, `clear` to reset buffered events, and `dump 256` to print only
+the latest 256 records. Each record contains `TR ts_us dur_us track op layer arg`.
 Fractional microseconds preserve the 24 MHz timer resolution. Tracks 0,
 1 and 2 represent NPU submissions, CPU work and cache maintenance.
 The argument identifies the step position, NPU core mask, cache byte
@@ -245,14 +246,16 @@ completion. CPU overlap counts the union of CPU spans during NPU
 activity. Per-operation coverage can overlap when workers run in
 parallel or invalidate cache lines inside a CPU operation.
 
-Save the serial output and run the analyzer from the application directory.
+Save the serial output and run the profiler from the application directory.
 
 ```sh
-python3 scripts/analyze_pipeline_trace.py serial.log --chrome-out trace.json
+python3 -m tools.rknpu_profile analyze serial.log --chrome-out trace.json --html-out timeline.html
 ```
 
-Open the JSON in Perfetto or Chrome Trace. The analyzer ranks the five
-largest gaps. A `partial` label means only part of a step was captured.
+See [RKNPU pipeline profiling tools](rknpu-profiling.md) for A/B trace
+comparison (`compare`), threshold gating (`gate`), and per-layer metrics.
+Open `trace.json` in Perfetto or open `timeline.html` directly in a browser.
+A `partial` label means only part of a step was captured.
 This can happen during long prefill batches when events overwrite the
 initial step marker.
 
