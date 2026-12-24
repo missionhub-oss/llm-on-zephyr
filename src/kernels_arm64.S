@@ -363,6 +363,14 @@ matmul_q8_0_v2_range_arm64:
 	sdot	v7.4s, v26.16b, v17.4b[3]
 
 	fmul	v\scale\().4s, v\scale\().4s, v24.s[\lane]
+#if defined(CONFIG_LLM_BLOCK_DOT) && defined(CONFIG_LLM_DECODE_EXPERIMENTS)
+	/* Use the same rounding order for batched verification and decoding. */
+	add	v4.4s, v4.4s, v5.4s
+	add	v6.4s, v6.4s, v7.4s
+	add	v4.4s, v4.4s, v6.4s
+	scvtf	v4.4s, v4.4s
+	fmla	v0.4s, v4.4s, v\scale\().4s
+#else
 	scvtf	v4.4s, v4.4s
 	scvtf	v5.4s, v5.4s
 	scvtf	v6.4s, v6.4s
@@ -371,6 +379,7 @@ matmul_q8_0_v2_range_arm64:
 	fmla	v1.4s, v5.4s, v\scale\().4s
 	fmla	v2.4s, v6.4s, v\scale\().4s
 	fmla	v3.4s, v7.4s, v\scale\().4s
+#endif
 .endm
 
 /*
@@ -453,6 +462,15 @@ matmul_q8_0_v2_packed_arm64:
 	fmla	v\a3\().4s, v29.4s, v24.4s
 .endm
 
+#ifdef CONFIG_LLM_BLOCK_DOT
+.macro B4_DOT w, l, a, b, c, d
+	sdot	v24.4s, v\w\().16b, v\a\().4b[\l]
+	sdot	v25.4s, v\w\().16b, v\b\().4b[\l]
+	sdot	v26.4s, v\w\().16b, v\c\().4b[\l]
+	sdot	v27.4s, v\w\().16b, v\d\().4b[\l]
+.endm
+#endif
+
 /* Load a block of four rows once and apply it to four tokens. */
 .macro B4_BLOCK b
 	ldp	q16, q17, [x8, #(\b * 128)]
@@ -462,10 +480,42 @@ matmul_q8_0_v2_packed_arm64:
 	ldr	d30, [x8, #(512 + \b * 8)]
 	ldr	q31, [x19], #16
 	fcvtl	v30.4s, v30.4h
+#ifdef CONFIG_LLM_BLOCK_DOT
+	/* Interleave four independent integer dots before applying block scales. */
+	ldp	q8, q9, [x12], #32
+	ldp	q10, q11, [x13], #32
+	ldp	q12, q13, [x14], #32
+	ldp	q14, q15, [x15], #32
+	movi	v24.4s, #0
+	movi	v25.4s, #0
+	movi	v26.4s, #0
+	movi	v27.4s, #0
+	B4_DOT 16, 0, 8, 10, 12, 14
+	B4_DOT 17, 1, 8, 10, 12, 14
+	B4_DOT 18, 2, 8, 10, 12, 14
+	B4_DOT 19, 3, 8, 10, 12, 14
+	fmul	v16.4s, v30.4s, v31.s[0]
+	fmul	v17.4s, v30.4s, v31.s[1]
+	fmul	v18.4s, v30.4s, v31.s[2]
+	fmul	v19.4s, v30.4s, v31.s[3]
+	B4_DOT 20, 0, 9, 11, 13, 15
+	B4_DOT 21, 1, 9, 11, 13, 15
+	B4_DOT 22, 2, 9, 11, 13, 15
+	B4_DOT 23, 3, 9, 11, 13, 15
+	scvtf	v24.4s, v24.4s
+	scvtf	v25.4s, v25.4s
+	scvtf	v26.4s, v26.4s
+	scvtf	v27.4s, v27.4s
+	fmla	v0.4s, v24.4s, v16.4s
+	fmla	v1.4s, v25.4s, v17.4s
+	fmla	v2.4s, v26.4s, v18.4s
+	fmla	v3.4s, v27.4s, v19.4s
+#else
 	B4_TOKEN x12, 0, 0, 1, 2, 3
 	B4_TOKEN x13, 1, 4, 5, 6, 7
 	B4_TOKEN x14, 2, 8, 9, 10, 11
 	B4_TOKEN x15, 3, 12, 13, 14, 15
+#endif
 .endm
 
 /*
@@ -492,7 +542,11 @@ matmul_q8_0_packed_b4_arm64:
 	add	x17, x16, x4
 	add	x11, x17, x4
 .Lb4_tile:
+#ifdef CONFIG_LLM_BLOCK_DOT
+	.irp	a,0,1,2,3
+#else
 	.irp	a,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+#endif
 	movi	v\a\().4s, #0
 	.endr
 	mov	x12, x1
@@ -510,6 +564,14 @@ matmul_q8_0_packed_b4_arm64:
 	subs	x20, x20, #1
 	b.ne	.Lb4_quad
 
+#ifdef CONFIG_LLM_BLOCK_DOT
+	str	q0, [x3]
+	add	x12, x3, x7
+	str	q1, [x12]
+	add	x12, x12, x7
+	str	q2, [x12]
+	str	q3, [x12, x7]
+#else
 	fadd	v0.4s, v0.4s, v1.4s
 	fadd	v2.4s, v2.4s, v3.4s
 	fadd	v4.4s, v4.4s, v5.4s
@@ -529,6 +591,7 @@ matmul_q8_0_packed_b4_arm64:
 	str	q8, [x19]
 	add	x19, x19, x7
 	str	q12, [x19]
+#endif
 	add	x3, x3, #16
 	add	x5, x5, #4
 	cmp	x5, x6

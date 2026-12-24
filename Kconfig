@@ -13,6 +13,20 @@ config LLM_RK3588
 	bool
 	default y if BOARD_ATK_DLRK3588_RK3588_SMP || BOARD_ROCK_5B_PLUS_RK3588_SMP
 
+config LLM_DECODE_EXPERIMENTS
+	bool "Build RK3588 low-bit decode and prompt lookup verification"
+	depends on LLM_RK3588
+	help
+	  Reserve additional arena space for compressed weights and
+	  batched logits. Use the ROCK 5B+ decode overlay for 2048 tokens.
+
+config LLM_BLOCK_DOT
+	bool "Accumulate one integer dot per Q8_0 block in prefill"
+	depends on LLM_RK3588
+	help
+	  Apply each pair of scales once per 32 values. This changes the
+	  floating point summation order and can change greedy token IDs.
+
 config LLM_RKNPU
 	bool "Enable RK3588 RKNPU2 inference commands"
 	depends on LLM_RK3588

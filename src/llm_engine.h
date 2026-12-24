@@ -32,7 +32,11 @@
 #define LLM_MAX_THREADS       32U
 #define LLM_SME_TOKENS        16U
 #define PREFILL_GROUP         4U   /* tokens per batched SDOT kernel call */
+#ifdef CONFIG_LLM_PREFILL_BATCH
+#define PREFILL_BATCH         ((uint32_t)CONFIG_LLM_PREFILL_BATCH)
+#else
 #define PREFILL_BATCH         16U
+#endif
 
 struct sme_input_block {
 	uint32_t operands[8][LLM_SME_TOKENS];
@@ -93,6 +97,14 @@ typedef struct {
 	const uint8_t       *layers_ptr;
 	const float         *final_norm_ptr;
 	const uint8_t       *packed_weights;
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	uint8_t *low_weights;
+	float *verify_logits;
+	bool w4_ready;
+	bool w4_enabled;
+	bool spec_enabled;
+	bool exact_enabled;
+#endif
 
 	uint32_t dim;
 	uint32_t hidden_dim;
@@ -202,6 +214,8 @@ void matmul_q8_0_v2_packed_arm64(const void *W, const int8_t *xq, const float *x
 				 float *out, uint64_t K, uint64_t r0, uint64_t r1);
 void matmul_q8_0_packed_b4_arm64(const void *W, const int8_t *xq, const float *xs4,
 				 float *out, uint64_t K, uint64_t r0, uint64_t r1, uint64_t ldo);
+void verification_b4_arm64(const void *W, const int8_t *xq, const float *xs4,
+			   float *out, uint64_t K, uint64_t r0, uint64_t r1, uint64_t ldo);
 void matmul_q8_0_v1_range_arm64(const void *W, const int8_t *xq, const float *xs,
 				float *out, uint64_t K, uint64_t r0, uint64_t r1);
 float dot_f32_arm64(const float *a, const float *b, uint64_t n);

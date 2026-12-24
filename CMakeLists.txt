@@ -23,6 +23,12 @@ target_compile_options(app PRIVATE -O3)
 
 target_sources_ifdef(CONFIG_LLM_SME_PREFILL app PRIVATE src/sme_arm64.S)
 target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/rk3588.c)
+target_sources_ifdef(CONFIG_LLM_DECODE_EXPERIMENTS app PRIVATE
+  src/w4.c src/rk_perf.c src/exact_head.c)
+if(CONFIG_LLM_BLOCK_DOT AND CONFIG_LLM_DECODE_EXPERIMENTS)
+  target_sources(app PRIVATE src/verify_arm64.S)
+endif()
+set_source_files_properties(src/w4.c PROPERTIES COMPILE_OPTIONS "-march=armv8.2-a+dotprod")
 target_sources_ifdef(CONFIG_LLM_RKNPU app PRIVATE
   src/rknpu_attn.c
   src/rknpu_dcomp.c
