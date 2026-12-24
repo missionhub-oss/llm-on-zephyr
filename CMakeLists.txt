@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(llm_on_zephyr)
+project(llm_on_zephyr LANGUAGES C ASM)
 
 if(CONFIG_BOARD_ATK_DLRK3588 AND NOT CONFIG_LLM_RK3588)
   message(FATAL_ERROR "Use -b atk_dlrk3588/rk3588/smp for llm-on-zephyr on ATK-DLRK3588")
@@ -29,3 +29,8 @@ if(CONFIG_LLM_HVF)
   target_sources(app PRIVATE src/hvf_boot.c)
   zephyr_ld_options(-Wl,--wrap=z_arm64_el_highest_init)
 endif()
+
+# Zephyr selects its own C standard. Compile the application as ISO C11.
+get_target_property(llm_sources app SOURCES)
+set_property(SOURCE ${llm_sources} APPEND PROPERTY COMPILE_OPTIONS
+  "$<$<COMPILE_LANGUAGE:C>:-std=c11>")

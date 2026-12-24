@@ -37,7 +37,7 @@ static const uint64_t slot_affinity[] = {
 };
 
 BUILD_ASSERT(ARRAY_SIZE(slot_affinity) == CONFIG_MP_MAX_NUM_CPUS,
-	     "The ATK-DLRK3588 inference engine requires all eight CPUs");
+	     "The RK3588 inference engine requires all eight CPUs");
 static int slot_to_cpu[ARRAY_SIZE(slot_affinity)];
 
 struct cpu_sample {
@@ -77,6 +77,8 @@ static struct k_thread inference_thread;
 K_THREAD_STACK_DEFINE(inference_stack, 32768);
 K_MSGQ_DEFINE_STATIC_TYPE(inference_queue, struct llm_request *, 1);
 static atomic_t inference_ready;
+static atomic_t vm2_sim_enabled;
+static atomic_t vm2_sim_dirty;
 
 static void inference_loop(void *unused1, void *unused2, void *unused3)
 {
@@ -161,10 +163,44 @@ int llm_rk3588_cpu(unsigned int slot)
 	return slot_to_cpu[slot];
 }
 
+void llm_rk3588_set_vm2_sim(bool enable)
+{
+	atomic_set(&vm2_sim_enabled, enable ? 1 : 0);
+	atomic_set(&vm2_sim_dirty, 1);
+}
+
+bool llm_rk3588_get_vm2_sim(void)
+{
+	return atomic_get(&vm2_sim_enabled) != 0;
+}
+
+static int apply_vm2_pin(void)
+{
+	if (!atomic_cas(&vm2_sim_dirty, 1, 0)) {
+		return 0;
+	}
+	int target_cpu = atomic_get(&vm2_sim_enabled) ? slot_to_cpu[LLM_RK3588_VM2_A55_SLOT]
+						      : slot_to_cpu[0];
+
+	k_thread_suspend(&inference_thread);
+	int err = k_thread_cpu_pin(&inference_thread, target_cpu);
+
+	k_thread_resume(&inference_thread);
+	if (err != 0) {
+		printk("[cpu] failed to pin inference thread to CPU %d (%d)\n", target_cpu, err);
+	}
+	return err;
+}
+
 int llm_rk3588_run(shell_cmd_handler handler, const struct shell *sh, size_t argc, char **argv)
 {
 	if (!atomic_get(&inference_ready)) {
 		return -ENODEV;
+	}
+
+	int pin_err = apply_vm2_pin();
+	if (pin_err != 0) {
+		return pin_err;
 	}
 
 	struct llm_request request = {
@@ -183,5 +219,10 @@ int llm_rk3588_run(shell_cmd_handler handler, const struct shell *sh, size_t arg
 		return err;
 	}
 	k_sem_take(&request.done, K_FOREVER);
+
+	pin_err = apply_vm2_pin();
+	if (pin_err != 0 && request.result == 0) {
+		return pin_err;
+	}
 	return request.result;
 }

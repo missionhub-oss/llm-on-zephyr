@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* RK3588 firmware transport, matching the ROCK 5B+ BL31 memory map. */
+/ {
+	llm_scmi_mem: memory@10f000 {
+		compatible = "arm,scmi-shmem";
+		reg = <0x10f000 0x100>;
+	};
+
+	scmi {
+		compatible = "arm,scmi-smc";
+		arm,smc-id = <0x82000010>;
+		shmem = <&llm_scmi_mem>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		llm_scmi_clk: protocol@14 {
+			compatible = "arm,scmi-clock";
+			reg = <0x14>;
+			#clock-cells = <1>;
+		};
+	};
+};
