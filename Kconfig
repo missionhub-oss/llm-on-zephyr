@@ -100,6 +100,21 @@ config LLM_AUTO_BENCH
 	bool "Run benchmark automatically at boot and power off"
 	default n
 
+config LLM_SELFTEST
+	bool "Include built-in CPU and RKNPU operator self-tests"
+	default y
+	help
+	  Build the zllm test shell command covering ARM64 NEON/Q8/W4 kernels,
+	  tokenizer/mini-transformer parity, and RK3588 RKNPU2 operators.
+
+config LLM_AUTO_SELFTEST
+	bool "Run operator self-tests automatically at boot and power off"
+	depends on LLM_SELFTEST
+	default n
+	help
+	  Execute built-in operator self-tests immediately at boot and power
+	  off via PSCI for unattended QEMU and CI verification.
+
 config LLM_SME_PREFILL
 	bool "Use SME2 for batched prefill when supported"
 	depends on !LLM_RK3588

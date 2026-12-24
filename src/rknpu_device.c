@@ -527,12 +527,23 @@ static void setup_clocks_locked(void)
 	(void)set_clock_cru_locked(boot_mhz);
 }
 
+static bool pmu_is_unimplemented(void)
+{
+	uint32_t g = rd(pmu, PMU_PWR_GATE_STS0);
+	uint32_t b = rd(pmu, PMU_BISR_STS4);
+	uint32_t c = rd(pmu, PMU_PWR_CHAIN1_STS0);
+	uint32_t m = rd(pmu, PMU_PWR_MEM_STS0);
+
+	return (g == 0U && b == 0U && c == 0U && m == 0U) ||
+	       (g == 0xffffffffU && b == 0xffffffffU && c == 0xffffffffU && m == 0xffffffffU);
+}
+
 static int power_on_vd_npu(void)
 {
 	uint32_t st;
 	int err;
 
-	if (!(rd(pmu, PMU_PWR_GATE_STS0) & PD_VD_NPU_PWR)) {
+	if (pmu_is_unimplemented() || !(rd(pmu, PMU_PWR_GATE_STS0) & PD_VD_NPU_PWR)) {
 		return 0;
 	}
 	wr_masked(pmu, PMU_PWR_GATE_SFTCON0, PD_VD_NPU_PWR, 0U);
@@ -572,6 +583,10 @@ static int power_on_bisr_domain(const struct bisr_domain *d)
 {
 	uint32_t st;
 	int err;
+
+	if (pmu_is_unimplemented()) {
+		return 0;
+	}
 
 	if (!(rd(pmu, PMU_BISR_STS4) & d->repair_bit)) {
 		/* Memories still marked powered from an earlier cycle need the repair sequence. */
@@ -688,8 +703,9 @@ static void dump_core_locked(uint32_t c)
 {
 	const struct bisr_domain *d = &npu_domains[c];
 
-	if (!(rd(pmu, PMU_BISR_STS4) & d->repair_bit) ||
-	    (rd(pmu, PMU_BIU_IDLE_STS0) & d->idle_bit)) {
+	if (!pmu_is_unimplemented() &&
+	    (!(rd(pmu, PMU_BISR_STS4) & d->repair_bit) ||
+	     (rd(pmu, PMU_BIU_IDLE_STS0) & d->idle_bit))) {
 		printk("[rknpu] core%u (%s) is down or idle; registers not read\n", c, d->name);
 		return;
 	}

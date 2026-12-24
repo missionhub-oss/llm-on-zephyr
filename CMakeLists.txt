@@ -23,6 +23,7 @@ target_sources(app PRIVATE
 target_compile_options(app PRIVATE -O3)
 
 target_sources_ifdef(CONFIG_LLM_SME_PREFILL app PRIVATE src/sme_arm64.S)
+target_sources_ifdef(CONFIG_LLM_SELFTEST app PRIVATE src/zllm_selftest.c)
 target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/rk3588.c)
 target_sources_ifdef(CONFIG_LLM_DECODE_EXPERIMENTS app PRIVATE
   src/w4.c src/spec.c src/rk_perf.c src/exact_head.c)

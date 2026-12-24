@@ -1617,7 +1617,6 @@ int llm_forward_batch_slots(const uint32_t *tokens, const uint32_t *kv_bases,
 	bool dense_f32 = rknpu_runtime_dense_wants_f32();
 #else
 	bool use_fp16_kv = false;
-	bool dense_f32 = false;
 #endif
 
 	for (uint32_t b = 0U; b < n_slots; ++b) {

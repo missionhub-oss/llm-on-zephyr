@@ -8,6 +8,9 @@
 #include <string.h>
 #include "llm_engine.h"
 #include "llm_sessions.h"
+#ifdef CONFIG_LLM_SELFTEST
+#include "zllm_selftest.h"
+#endif
 #ifdef CONFIG_LLM_DECODE_EXPERIMENTS
 #include "spec.h"
 #include "exact_head.h"
@@ -1071,6 +1074,27 @@ static int cmd_profile(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#ifdef CONFIG_LLM_SELFTEST
+static int cmd_test(const struct shell *sh, size_t argc, char **argv)
+{
+	enum zllm_selftest_scope scope = ZLLM_SELFTEST_ALL;
+
+	if (argc >= 2) {
+		if (!strcmp(argv[1], "cpu")) {
+			scope = ZLLM_SELFTEST_CPU;
+		} else if (!strcmp(argv[1], "npu")) {
+			scope = ZLLM_SELFTEST_NPU;
+		} else if (!strcmp(argv[1], "all")) {
+			scope = ZLLM_SELFTEST_ALL;
+		} else {
+			shell_error(sh, "Usage: zllm test [all|cpu|npu]");
+			return -EINVAL;
+		}
+	}
+	return zllm_selftest_run(scope, NULL);
+}
+#endif
+
 static int cmd_pp512(const struct shell *sh, size_t argc, char **argv)
 {
 	uint32_t n_prompt = 512U;
@@ -1811,6 +1835,9 @@ LLM_SHELL_WRAPPER(decode)
 #ifdef CONFIG_LLM_RKNPU
 LLM_SHELL_WRAPPER(npu)
 #endif
+#ifdef CONFIG_LLM_SELFTEST
+LLM_SHELL_WRAPPER(test)
+#endif
 #define START_HELP "Load model [threads] [loaded bytes]"
 #define START_OPT_ARGS 2
 #else
@@ -1828,6 +1855,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_llm,
 	SHELL_CMD_ARG(npu, NULL,
 		      "RKNPU: dense [mode], attn [0|1], vm2_sim [0|1], trace on|off|summary|dump [max_events], clock, cores, poll, test, verify, on, all, q8, off, stats, reset",
 		      HANDLER(npu), 1, 3),
+#endif
+#ifdef CONFIG_LLM_SELFTEST
+	SHELL_CMD_ARG(test, NULL, "Run operator self-tests [all|cpu|npu]", HANDLER(test), 1, 1),
 #endif
 	SHELL_CMD_ARG(start, NULL, START_HELP, HANDLER(start), 1, START_OPT_ARGS),
 	SHELL_CMD(info, NULL, "Show model and CPU status", HANDLER(info)),
@@ -1906,6 +1936,16 @@ static int run_app(const struct shell *sh, size_t argc, char **argv)
 		print_zephyr_logo();
 		printf("os      : Zephyr RTOS ARM64 HVF (%u vCPU, %.2f ms boot)\n",
 		       arch_num_cpus(), cycles_to_ms(t_boot));
+	}
+
+	if (IS_ENABLED(CONFIG_LLM_AUTO_SELFTEST)) {
+#ifdef CONFIG_LLM_SELFTEST
+		int rc = zllm_selftest_run(ZLLM_SELFTEST_ALL, NULL);
+
+		k_msleep(50);
+		sys_poweroff();
+		return rc;
+#endif
 	}
 
 	if (IS_ENABLED(CONFIG_LLM_AUTO_LOAD) || IS_ENABLED(CONFIG_LLM_AUTO_BENCH)) {
