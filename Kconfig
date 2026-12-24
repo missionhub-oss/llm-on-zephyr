@@ -11,7 +11,62 @@ config LLM_HVF
 
 config LLM_RK3588
 	bool
-	default y if BOARD_ATK_DLRK3588_RK3588_SMP
+	default y if BOARD_ATK_DLRK3588_RK3588_SMP || BOARD_ROCK_5B_PLUS_RK3588_SMP
+
+config LLM_DECODE_EXPERIMENTS
+	bool "Build RK3588 low-bit decode and prompt lookup verification"
+	depends on LLM_RK3588
+	help
+	  Reserve additional arena space for compressed weights and
+	  batched logits. Use the ROCK 5B+ decode overlay for 2048 tokens.
+
+config LLM_BLOCK_DOT
+	bool "Accumulate one integer dot per Q8_0 block in prefill"
+	depends on LLM_RK3588
+	help
+	  Apply each pair of scales once per 32 values. This changes the
+	  floating point summation order and can change greedy token IDs.
+
+config LLM_RKNPU
+	bool "Enable RK3588 RKNPU2 inference commands"
+	depends on LLM_RK3588
+	select CACHE_MANAGEMENT
+	help
+	  Build the NPU driver and projection backend. The shell self-test
+	  must succeed before the inference engine can use the NPU.
+
+config LLM_RKNPU_IRQ
+	bool "Sleep until RK3588 NPU cores signal completion"
+	depends on LLM_RKNPU && BOARD_ROCK_5B_PLUS
+	help
+	  Use RK3588 SPI 110/111/112 for NPU core 0..2 completion interrupts.
+	  Disable interrupt waits if firmware does not route the interrupts.
+
+config LLM_RKNPU_CLOCK_MHZ
+	int "Initial RK3588 NPU clock frequency in MHz"
+	depends on LLM_RKNPU
+	default 594
+	range 198 1000
+	help
+	  Target clk_rknn_dsu0 frequency in MHz configured during NPU bring-up.
+	  Values up to 702 MHz stay within the minimum OPP voltage bin.
+
+config LLM_RKNPU_CORES
+	int "Default number of RK3588 NPU cores enabled"
+	depends on LLM_RKNPU
+	default 3
+	range 1 3
+	help
+	  Number of active RK3588 NPU cores used by default (1, 2, or 3).
+
+config LLM_PREFILL_BATCH
+	int "Maximum tokens per batched prefill call"
+	default 64 if LLM_RKNPU
+	default 16
+	range 16 128
+	help
+	  Number of token rows reserved for batched prefill and speculative
+	  verification buffers.
 
 config LLM_MODEL_PHYS_ADDR
 	hex "Physical address where .asmbin weights are preloaded" if !LLM_RK3588
@@ -44,6 +99,21 @@ config LLM_AUTO_LOAD
 config LLM_AUTO_BENCH
 	bool "Run benchmark automatically at boot and power off"
 	default n
+
+config LLM_SELFTEST
+	bool "Include built-in CPU and RKNPU operator self-tests"
+	default y
+	help
+	  Build the zllm test shell command covering ARM64 NEON/Q8/W4 kernels,
+	  tokenizer/mini-transformer parity, and RK3588 RKNPU2 operators.
+
+config LLM_AUTO_SELFTEST
+	bool "Run operator self-tests automatically at boot and power off"
+	depends on LLM_SELFTEST
+	default n
+	help
+	  Execute built-in operator self-tests immediately at boot and power
+	  off via PSCI for unattended QEMU and CI verification.
 
 config LLM_SME_PREFILL
 	bool "Use SME2 for batched prefill when supported"

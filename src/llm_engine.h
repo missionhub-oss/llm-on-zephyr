@@ -32,7 +32,11 @@
 #define LLM_MAX_THREADS       32U
 #define LLM_SME_TOKENS        16U
 #define PREFILL_GROUP         4U   /* tokens per batched SDOT kernel call */
+#ifdef CONFIG_LLM_PREFILL_BATCH
+#define PREFILL_BATCH         ((uint32_t)CONFIG_LLM_PREFILL_BATCH)
+#else
 #define PREFILL_BATCH         16U
+#endif
 
 struct sme_input_block {
 	uint32_t operands[8][LLM_SME_TOKENS];
@@ -93,6 +97,14 @@ typedef struct {
 	const uint8_t       *layers_ptr;
 	const float         *final_norm_ptr;
 	const uint8_t       *packed_weights;
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	uint8_t *low_weights;
+	float *verify_logits;
+	bool w4_ready;
+	bool w4_enabled;
+	bool spec_enabled;
+	bool exact_enabled;
+#endif
 
 	uint32_t dim;
 	uint32_t hidden_dim;
@@ -138,19 +150,24 @@ typedef struct {
 	uint32_t *buf_gen;
 	/* Batched prefill buffers, PREFILL_BATCH token rows each */
 	float   *prefill_x;
-	float   *prefill_xb;    /* normed input or attention output, att_dim stride */
+	float   *prefill_norm_buf; /* normed inputs, dim stride (zero-copy lda == k) */
+	float   *prefill_att_buf;  /* attention output, q_dim stride (zero-copy lda == k) */
 	float   *prefill_qkv;
 	float   *prefill_tmp;
-	float   *prefill_gate;  /* gate | up per token, SiLU result in place */
+	float   *prefill_gate;     /* gate | up per token */
+	float   *prefill_silu_buf; /* SiLU output, hidden_dim stride (zero-copy lda == k) */
 	float   *prefill_rope;
-	float   *prefill_scr;   /* per-thread attention scores */
+	float   *prefill_scr;      /* per-thread attention scores */
 	int8_t  *prefill_xq;
 	float   *prefill_xs;
 	struct sme_input_block *prefill_sme;
 
-	/* Conversation KV-cache position */
+	/* Conversation KV-cache position and active partition window */
+	uint32_t kv_base;
+	uint32_t kv_cap;
 	uint32_t kv_pos;
 	uint32_t greedy_token;
+	bool     need_logits;      /* Force full FP32 buf_logits write (sampling / verify) */
 	bool     ready;
 } llm_ctx_t;
 
@@ -202,6 +219,8 @@ void matmul_q8_0_v2_packed_arm64(const void *W, const int8_t *xq, const float *x
 				 float *out, uint64_t K, uint64_t r0, uint64_t r1);
 void matmul_q8_0_packed_b4_arm64(const void *W, const int8_t *xq, const float *xs4,
 				 float *out, uint64_t K, uint64_t r0, uint64_t r1, uint64_t ldo);
+void verification_b4_arm64(const void *W, const int8_t *xq, const float *xs4,
+			   float *out, uint64_t K, uint64_t r0, uint64_t r1, uint64_t ldo);
 void matmul_q8_0_v1_range_arm64(const void *W, const int8_t *xq, const float *xs,
 				float *out, uint64_t K, uint64_t r0, uint64_t r1);
 float dot_f32_arm64(const float *a, const float *b, uint64_t n);
@@ -223,6 +242,8 @@ uint32_t tp_get_threads(void);
 void tp_enter_active(void);
 void tp_leave_active(void);
 void tp_run_parallel(void (*work)(void *, uint32_t, uint32_t), void *arg);
+void llm_parallel_for(uint32_t count, uint32_t max_threads,
+		      void (*fn)(void *arg, uint32_t start, uint32_t end), void *arg);
 #define TP_MAX_PIECES 3U
 
 /* Called by the thread that finished all pieces of units [u0, u1) */
@@ -264,7 +285,14 @@ int llm_model_init(const void *model_base, uint64_t model_max_size,
 		   void *arena_base, uint64_t arena_max_size, uint32_t max_seq_override);
 void llm_prepare_weights(uint64_t arena_max_size);
 void llm_reset_kv(void);
+void llm_set_kv_window(uint32_t kv_base, uint32_t kv_cap, uint32_t kv_pos);
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+void llm_pack_w4(void);
+#endif
 void llm_forward(uint32_t token_id, uint32_t pos, bool compute_logits);
+int llm_forward_batch_slots(const uint32_t *tokens, const uint32_t *kv_bases,
+			    const uint32_t *rel_pos, uint32_t n_slots,
+			    uint32_t *next_tokens_out);
 void llm_prefill(const uint32_t *tokens, uint32_t count);
 uint32_t llm_sample_greedy(const float *logits, uint32_t vocab_size);
 uint32_t llm_sample_topp(float *logits, float *probs, uint32_t vocab_size,

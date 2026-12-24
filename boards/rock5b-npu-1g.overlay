@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* 1,920 MiB LLM arena (0x18000000..0x90000000) + ROCK 5B+ BL31 SCMI clock transport. */
+/delete-node/ &llm_arena;
+
+/ {
+	llm_arena: memory@18000000 {
+		compatible = "zephyr,memory-region";
+		reg = <0x18000000 0x78000000>;
+		zephyr,memory-region = "LLM_ARENA";
+		zephyr,memory-attr = <DT_MEM_ARM64_MMU_NORMAL>;
+	};
+
+	llm_scmi_mem: memory@10f000 {
+		compatible = "arm,scmi-shmem";
+		reg = <0x10f000 0x100>;
+	};
+
+	scmi {
+		compatible = "arm,scmi-smc";
+		arm,smc-id = <0x82000010>;
+		shmem = <&llm_scmi_mem>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		llm_scmi_clk: protocol@14 {
+			compatible = "arm,scmi-clock";
+			reg = <0x14>;
+			#clock-cells = <1>;
+		};
+	};
+};
