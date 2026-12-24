@@ -24,7 +24,7 @@ target_compile_options(app PRIVATE -O3)
 target_sources_ifdef(CONFIG_LLM_SME_PREFILL app PRIVATE src/sme_arm64.S)
 target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/rk3588.c)
 target_sources_ifdef(CONFIG_LLM_DECODE_EXPERIMENTS app PRIVATE
-  src/w4.c src/rk_perf.c src/exact_head.c)
+  src/w4.c src/spec.c src/rk_perf.c src/exact_head.c)
 if(CONFIG_LLM_BLOCK_DOT AND CONFIG_LLM_DECODE_EXPERIMENTS)
   target_sources(app PRIVATE src/verify_arm64.S)
 endif()
@@ -33,9 +33,11 @@ target_sources_ifdef(CONFIG_LLM_RKNPU app PRIVATE
   src/rknpu_attn.c
   src/rknpu_dcomp.c
   src/rknpu_device.c
+  src/rknpu_dense.c
   src/rknpu_dpu_dequant.c
   src/rknpu_int8.c
   src/rknpu_matmul.c
+  src/rknpu_runtime.c
   src/rknpu_trace.c
   src/rknpu_w4a8.c
 )

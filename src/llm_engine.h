@@ -150,19 +150,24 @@ typedef struct {
 	uint32_t *buf_gen;
 	/* Batched prefill buffers, PREFILL_BATCH token rows each */
 	float   *prefill_x;
-	float   *prefill_xb;    /* normed input or attention output, att_dim stride */
+	float   *prefill_norm_buf; /* normed inputs, dim stride (zero-copy lda == k) */
+	float   *prefill_att_buf;  /* attention output, q_dim stride (zero-copy lda == k) */
 	float   *prefill_qkv;
 	float   *prefill_tmp;
-	float   *prefill_gate;  /* gate | up per token, SiLU result in place */
+	float   *prefill_gate;     /* gate | up per token */
+	float   *prefill_silu_buf; /* SiLU output, hidden_dim stride (zero-copy lda == k) */
 	float   *prefill_rope;
-	float   *prefill_scr;   /* per-thread attention scores */
+	float   *prefill_scr;      /* per-thread attention scores */
 	int8_t  *prefill_xq;
 	float   *prefill_xs;
 	struct sme_input_block *prefill_sme;
 
-	/* Conversation KV-cache position */
+	/* Conversation KV-cache position and active partition window */
+	uint32_t kv_base;
+	uint32_t kv_cap;
 	uint32_t kv_pos;
 	uint32_t greedy_token;
+	bool     need_logits;      /* Force full FP32 buf_logits write (sampling / verify) */
 	bool     ready;
 } llm_ctx_t;
 
@@ -237,6 +242,8 @@ uint32_t tp_get_threads(void);
 void tp_enter_active(void);
 void tp_leave_active(void);
 void tp_run_parallel(void (*work)(void *, uint32_t, uint32_t), void *arg);
+void llm_parallel_for(uint32_t count, uint32_t max_threads,
+		      void (*fn)(void *arg, uint32_t start, uint32_t end), void *arg);
 #define TP_MAX_PIECES 3U
 
 /* Called by the thread that finished all pieces of units [u0, u1) */
@@ -278,7 +285,14 @@ int llm_model_init(const void *model_base, uint64_t model_max_size,
 		   void *arena_base, uint64_t arena_max_size, uint32_t max_seq_override);
 void llm_prepare_weights(uint64_t arena_max_size);
 void llm_reset_kv(void);
+void llm_set_kv_window(uint32_t kv_base, uint32_t kv_cap, uint32_t kv_pos);
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+void llm_pack_w4(void);
+#endif
 void llm_forward(uint32_t token_id, uint32_t pos, bool compute_logits);
+int llm_forward_batch_slots(const uint32_t *tokens, const uint32_t *kv_bases,
+			    const uint32_t *rel_pos, uint32_t n_slots,
+			    uint32_t *next_tokens_out);
 void llm_prefill(const uint32_t *tokens, uint32_t count);
 uint32_t llm_sample_greedy(const float *logits, uint32_t vocab_size);
 uint32_t llm_sample_topp(float *logits, float *probs, uint32_t vocab_size,

@@ -3,6 +3,11 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "llm_engine.h"
+#include "rknpu_runtime.h"
+#include "rknpu_trace.h"
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+#include "w4.h"
+#endif
 #ifdef CONFIG_LLM_RK3588
 #include "rk3588.h"
 #endif
@@ -75,6 +80,8 @@ static struct tp_done_slot  g_done[LLM_MAX_THREADS];
 static uint32_t g_max_threads = 1;
 static uint32_t g_cur_threads = 1;
 static bool     g_is_active = false;
+static atomic_bool g_tp_in_dispatch;
+static atomic_bool g_par_for_busy;
 
 static const uint8_t *g_next_W;
 static uint64_t g_next_M;
@@ -188,11 +195,21 @@ static void matmul_range(uint64_t r0, uint64_t r1, uint32_t tid)
 				/* xs holds [group][block][4] scales for the grouped kernel */
 				for (uint32_t g = 0; g < batch / PREFILL_GROUP; g++) {
 					uint64_t t0 = (uint64_t)g * PREFILL_GROUP;
+#if defined(CONFIG_LLM_BLOCK_DOT) && defined(CONFIG_LLM_DECODE_EXPERIMENTS)
+					verification_b4_arm64(packed, g_job.xq + t0 * K,
+#else
 					matmul_q8_0_packed_b4_arm64(packed, g_job.xq + t0 * K,
+#endif
 								    g_job.xs + (uint64_t)g * 4U * nb,
 								    out + t0 * g_job.ldo, K, r0, end,
 								    g_job.ldo);
 				}
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+			} else if (g_llm.w4_enabled) {
+				const uint8_t *w4 = g_llm.low_weights + w4_offset(W - g_llm.model_base);
+
+				w4_matmul(w4, g_job.xq, g_job.xs, out, K, r0, end);
+#endif
 			} else {
 				matmul_q8_0_v2_packed_arm64(packed, g_job.xq, g_job.xs, out, K, r0, end);
 			}
@@ -395,6 +412,18 @@ uint32_t tp_get_threads(void)
 
 void tp_set_next(const void *W, uint64_t M, uint64_t K)
 {
+#ifdef CONFIG_LLM_RKNPU
+	if (rknpu_runtime_dense()) {
+		g_next_W = NULL;
+		return;
+	}
+#endif
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	if (g_llm.w4_enabled) {
+		g_next_W = NULL;
+		return;
+	}
+#endif
 	g_next_W = g_llm.packed_weights ? (const uint8_t *)W : NULL;
 	g_next_M = M;
 	g_next_K = K;
@@ -452,9 +481,11 @@ static void dispatch_and_wait(void)
 			compute_static_slice(g_job.units, i, nt, 1ULL, &u0, &u1);
 			g_rng[i].next = u0;
 			g_rng[i].end = u1;
-			g_rng[i].chunk = MAX(1ULL, (u1 - u0) / TP_STEAL_PARTS);
+			g_rng[i].chunk = IS_ENABLED(CONFIG_LLM_BLOCK_DOT) && g_job.batch
+				? 1 : MAX(1ULL, (u1 - u0) / TP_STEAL_PARTS);
 		}
 	}
+	atomic_store_explicit(&g_tp_in_dispatch, true, memory_order_release);
 	atomic_store_explicit(&g_job.gen, next_gen, memory_order_release);
 	if (g_pprof.enabled) {
 		g_pprof.dispatches++;
@@ -479,6 +510,7 @@ static void dispatch_and_wait(void)
 	for (uint32_t i = 1; i < nt; i++) {
 		wait_until_done(i, next_gen);
 	}
+	atomic_store_explicit(&g_tp_in_dispatch, false, memory_order_release);
 	if (g_prof.enabled) {
 		uint64_t tw1 = k_cycle_get_64();
 		g_prof.cyc_tp_sev += (ts1 - ts0);
@@ -506,18 +538,147 @@ void tp_run_parallel(void (*work)(void *, uint32_t, uint32_t), void *arg)
 	}
 }
 
+static bool is_worker_thread(void)
+{
+	k_tid_t cur = k_current_get();
+
+	for (uint32_t i = 1; i < g_max_threads; i++) {
+		if (cur == &g_worker_threads[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+struct par_for_ctx {
+	void (*fn)(void *arg, uint32_t start, uint32_t end);
+	void *arg;
+	uint32_t count;
+	uint32_t active_nt;
+};
+
+static void par_for_work(void *v, uint32_t tid, uint32_t nt)
+{
+	const struct par_for_ctx *ctx = v;
+	uint32_t use_nt = MIN(nt, ctx->active_nt);
+
+	if (tid >= use_nt) {
+		return;
+	}
+	uint32_t start = (uint32_t)((uint64_t)ctx->count * tid / use_nt);
+	uint32_t end = (uint32_t)((uint64_t)ctx->count * (tid + 1U) / use_nt);
+
+	if (start < end) {
+		ctx->fn(ctx->arg, start, end);
+	}
+}
+
+void llm_parallel_for(uint32_t count, uint32_t max_threads,
+		      void (*fn)(void *arg, uint32_t start, uint32_t end), void *arg)
+{
+	if (!fn || count == 0U) {
+		return;
+	}
+	if (count <= 1U || max_threads <= 1U || g_cur_threads <= 1U || is_worker_thread() ||
+	    atomic_load_explicit(&g_tp_in_dispatch, memory_order_acquire) ||
+	    atomic_exchange_explicit(&g_par_for_busy, true, memory_order_acquire)) {
+		fn(arg, 0U, count);
+		return;
+	}
+
+	uint32_t nt = MIN(g_cur_threads, MIN(max_threads, count));
+
+	if (nt <= 1U) {
+		atomic_store_explicit(&g_par_for_busy, false, memory_order_release);
+		fn(arg, 0U, count);
+		return;
+	}
+
+	struct par_for_ctx ctx = {
+		.fn = fn,
+		.arg = arg,
+		.count = count,
+		.active_nt = nt,
+	};
+
+	tp_run_parallel(par_for_work, &ctx);
+	atomic_store_explicit(&g_par_for_busy, false, memory_order_release);
+}
+
+#ifdef CONFIG_LLM_RKNPU
+struct dense_epilogue_ctx {
+	tp_epilogue_fn fn;
+	void *arg;
+	uint64_t units;
+};
+
+static void dense_epilogue_work(void *v, uint32_t tid, uint32_t nt)
+{
+	const struct dense_epilogue_ctx *ctx = v;
+	uint64_t u0, u1;
+
+	compute_static_slice(ctx->units, tid, nt, 1ULL, &u0, &u1);
+	if (u0 < u1) {
+		ctx->fn(ctx->arg, u0, u1, tid);
+	}
+}
+
+static void run_dense_epilogue(const struct tp_matmul_desc *d)
+{
+	if (rknpu_runtime_dense_error() || !d->epilogue) {
+		return;
+	}
+	if (d->n_pieces == 3U) {
+		rknpu_trace_npu(OP_NPU_ATTN);
+	}
+	if (g_cur_threads > 1U && d->units >= 2ULL) {
+		struct dense_epilogue_ctx ctx = {
+			.fn = d->epilogue,
+			.arg = d->epilogue_arg,
+			.units = d->units,
+		};
+		tp_run_parallel(dense_epilogue_work, &ctx);
+	} else {
+		d->epilogue(d->epilogue_arg, 0, d->units, 0);
+	}
+}
+#endif
+
 static void run_matmul(const struct tp_matmul_desc *d, const int8_t *xq, const float *xs,
 		       uint32_t batch, uint64_t ldo, uint32_t tokens, uint32_t sme_workers)
 {
+#ifdef CONFIG_LLM_RKNPU
+	if (rknpu_runtime_dense()) {
+		if (!rknpu_runtime_dense_wants_f32()) {
+			/* Legacy Q8_0 single-core mode does not use workers during DMA. */
+			tp_leave_active();
+		}
+		uint32_t rows = 0;
+		for (uint32_t p = 0; p < d->n_pieces; ++p) {
+			rows += d->piece_rows[p] * d->units;
+		}
+		rknpu_runtime_linear(d->W, xq, xs + batch * (d->K / 32), d->out, tokens,
+				     d->K, rows, batch ? ldo : rows);
+		run_dense_epilogue(d);
+		return;
+	}
+#endif
 	g_job.type = TP_JOB_MATMUL;
 	g_job.W = d->W;
 	g_job.out = d->out;
 	g_job.K = d->K;
 	g_job.units = d->units;
+	/* Reuse each packed tile across token groups while it fits in L1. */
+	bool tile = IS_ENABLED(CONFIG_LLM_BLOCK_DOT) && batch && d->n_pieces == 1 &&
+		    d->piece_rows[0] == TP_ROW_ALIGN && !d->epilogue;
+	uint64_t tile_rows = d->K > 1024 ? 8U : 16U;
+	if (tile) {
+		g_job.units *= TP_ROW_ALIGN / tile_rows;
+	}
 	g_job.n_pieces = d->n_pieces;
 	for (uint32_t p = 0; p < d->n_pieces; p++) {
 		g_job.piece_off[p] = d->piece_off[p];
-		g_job.piece_rows[p] = d->piece_rows[p];
+		g_job.piece_rows[p] = tile ? tile_rows : d->piece_rows[p];
 	}
 	g_job.epilogue = d->epilogue;
 	g_job.epilogue_arg = d->epilogue_arg;
@@ -531,8 +692,8 @@ static void run_matmul(const struct tp_matmul_desc *d, const int8_t *xq, const f
 	if (g_cur_threads <= 1) {
 		g_job.n_threads = 1;
 		g_rng[0].next = 0;
-		g_rng[0].end = d->units;
-		g_rng[0].chunk = d->units;
+		g_rng[0].end = g_job.units;
+		g_rng[0].chunk = g_job.units;
 		run_work(0);
 		return;
 	}
@@ -550,8 +711,21 @@ static inline struct tp_matmul_desc plain_desc(const void *W, float *out, uint64
 
 void tp_matmul_q8_0_fused(const struct tp_matmul_desc *d, const float *x)
 {
+#ifdef CONFIG_LLM_RKNPU
+	if (rknpu_runtime_dense() && rknpu_runtime_dense_wants_f32()) {
+		uint32_t rows = 0;
+
+		for (uint32_t p = 0; p < d->n_pieces; ++p) {
+			rows += d->piece_rows[p] * d->units;
+		}
+		rknpu_runtime_linear_f32(d->W, x, d->K, d->out, 1U, d->K, rows, rows, false);
+		run_dense_epilogue(d);
+		return;
+	}
+#endif
 	uint64_t tq0 = g_prof.enabled ? k_cycle_get_64() : 0;
-	quantize_x_q8_0_arm64(x, g_llm.buf_xq, g_llm.buf_xs, d->K);
+	RKNPU_TRACE_CPU(OP_QUANT, 1U,
+			quantize_x_q8_0_arm64(x, g_llm.buf_xq, g_llm.buf_xs, d->K));
 	if (g_prof.enabled) {
 		g_prof.cyc_tp_quant += (k_cycle_get_64() - tq0);
 	}
@@ -669,6 +843,13 @@ void tp_matmul_q8_0_batch(const void *W, const float *x, uint64_t ldx, float *ou
 		tp_matmul_q8_0(W, x, out, M, K);
 		return;
 	}
+#ifdef CONFIG_LLM_RKNPU
+	if (rknpu_runtime_dense() && rknpu_runtime_dense_wants_f32()) {
+		rknpu_runtime_linear_f32(W, x, ldx, out, count, (uint32_t)K, (uint32_t)M,
+					 (uint32_t)ldo, false);
+		return;
+	}
+#endif
 
 	struct quant_batch qb = {
 		.x = x, .ldx = ldx, .K = K, .count = count,
@@ -690,7 +871,7 @@ void tp_matmul_q8_0_batch(const void *W, const float *x, uint64_t ldx, float *ou
 #endif
 	uint64_t tq0 = g_pprof.enabled ? k_cycle_get_64() : 0;
 
-	tp_run_parallel(quantize, &qb);
+	RKNPU_TRACE_CPU(OP_QUANT, count, tp_run_parallel(quantize, &qb));
 	if (g_pprof.enabled) {
 		g_pprof.cyc[PF_QUANT] += k_cycle_get_64() - tq0;
 	}

@@ -3,6 +3,13 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include "llm_engine.h"
+#include "rknpu_runtime.h"
+#include "rknpu_trace.h"
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+#include "w4.h"
+#include "spec.h"
+#include "exact_head.h"
+#endif
 
 llm_ctx_t g_llm;
 llm_prof_t g_prof;
@@ -150,28 +157,37 @@ static void softmax_inplace(float *x, uint32_t n)
 	}
 }
 
-static void silu_mul(float *gate, const float *up, uint32_t n)
+static void silu_mul_to(float *dst, const float *gate, const float *up, uint32_t n)
 {
 	const float32x4_t v_one = vdupq_n_f32(1.0f);
 	uint32_t i = 0;
+
 	for (; i + 4U <= n; i += 4U) {
 		float32x4_t g = vld1q_f32(gate + i);
 		float32x4_t u = vld1q_f32(up + i);
 		float32x4_t e = fast_expf_neon(vnegq_f32(g));
 		float32x4_t sig = vdivq_f32(v_one, vaddq_f32(v_one, e));
-		vst1q_f32(gate + i, vmulq_f32(vmulq_f32(g, sig), u));
+
+		vst1q_f32(dst + i, vmulq_f32(vmulq_f32(g, sig), u));
 	}
 	for (; i < n; i++) {
 		float g = gate[i];
 		float sig = 1.0f / (1.0f + expf(-g));
-		gate[i] = (g * sig) * up[i];
+
+		dst[i] = (g * sig) * up[i];
 	}
+}
+
+static void silu_mul(float *gate, const float *up, uint32_t n)
+{
+	silu_mul_to(gate, gate, up, n);
 }
 
 int llm_model_init(const void *model_base, uint64_t model_max_size,
 		   void *arena_base, uint64_t arena_max_size, uint32_t max_seq_override)
 {
 	memset(&g_llm, 0, sizeof(g_llm));
+	rknpu_runtime_detach();
 
 	if (model_max_size < sizeof(asmbin_header_t)) {
 		return -1;
@@ -294,20 +310,24 @@ int llm_model_init(const void *model_base, uint64_t model_max_size,
 	CARVE128(buf_k_cache, float, kv_bytes);
 	CARVE128(buf_v_cache, float, kv_bytes);
 
-	uint64_t att_dim = MAX(g_llm.q_dim, g_llm.dim);
 	uint64_t qkv_dim = (uint64_t)g_llm.q_dim + 2ULL * g_llm.kv_dim;
-	uint64_t pf_floats = PREFILL_BATCH * ((uint64_t)g_llm.dim * 2ULL + att_dim + qkv_dim +
-					      2ULL * g_llm.hidden_dim + g_llm.head_dim +
+	uint64_t pf_floats = PREFILL_BATCH * ((uint64_t)g_llm.dim * 3ULL + (uint64_t)g_llm.q_dim +
+					      qkv_dim + 3ULL * g_llm.hidden_dim + g_llm.head_dim +
 					      2ULL * (max_k / 32ULL)) +
 			     (uint64_t)LLM_MAX_THREADS * g_llm.max_seq;
-	uint64_t prefill_bytes = pf_floats * sizeof(float) + PREFILL_BATCH * max_k + 9ULL * 128ULL;
+	uint64_t prefill_bytes = pf_floats * sizeof(float) + PREFILL_BATCH * max_k + 11ULL * 128ULL;
 	if (align128(off) <= arena_max_size && prefill_bytes <= arena_max_size - align128(off)) {
 		CARVE128(prefill_x, float, PREFILL_BATCH * (uint64_t)g_llm.dim * sizeof(float));
-		CARVE128(prefill_xb, float, PREFILL_BATCH * att_dim * sizeof(float));
+		CARVE128(prefill_norm_buf, float,
+			 PREFILL_BATCH * (uint64_t)g_llm.dim * sizeof(float));
+		CARVE128(prefill_att_buf, float,
+			 PREFILL_BATCH * (uint64_t)g_llm.q_dim * sizeof(float));
 		CARVE128(prefill_qkv, float, PREFILL_BATCH * qkv_dim * sizeof(float));
 		CARVE128(prefill_tmp, float, PREFILL_BATCH * (uint64_t)g_llm.dim * sizeof(float));
 		CARVE128(prefill_gate, float,
 			 PREFILL_BATCH * 2ULL * g_llm.hidden_dim * sizeof(float));
+		CARVE128(prefill_silu_buf, float,
+			 PREFILL_BATCH * (uint64_t)g_llm.hidden_dim * sizeof(float));
 		CARVE128(prefill_rope, float, PREFILL_BATCH * (uint64_t)g_llm.head_dim * sizeof(float));
 		CARVE128(prefill_scr, float,
 			 (uint64_t)LLM_MAX_THREADS * g_llm.max_seq * sizeof(float));
@@ -328,6 +348,8 @@ int llm_model_init(const void *model_base, uint64_t model_max_size,
 	g_llm.arena_size = off;
 
 	init_rope_freqs(g_llm.buf_inv_freq, g_llm.head_dim, g_llm.rope_theta);
+	g_llm.kv_base = 0;
+	g_llm.kv_cap = g_llm.max_seq;
 	g_llm.kv_pos = 0;
 	g_llm.ready = true;
 	return 0;
@@ -336,6 +358,18 @@ int llm_model_init(const void *model_base, uint64_t model_max_size,
 void llm_reset_kv(void)
 {
 	g_llm.kv_pos = 0;
+#ifdef CONFIG_LLM_RKNPU
+	if (g_llm.kv_base == 0U) {
+		rknpu_runtime_attn_reset();
+	}
+#endif
+}
+
+void llm_set_kv_window(uint32_t kv_base, uint32_t kv_cap, uint32_t kv_pos)
+{
+	g_llm.kv_base = kv_base;
+	g_llm.kv_cap = kv_cap;
+	g_llm.kv_pos = kv_pos;
 }
 
 struct layer_weights {
@@ -379,6 +413,12 @@ static void pack_matrix(uint8_t *packed, const uint8_t *src, uint64_t m, uint64_
 			uint32_t tid, uint32_t nt)
 {
 	const uint64_t stride = k + k / 16;
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	if (packed == g_llm.low_weights) {
+		w4_pack(packed + w4_offset(src - g_llm.model_base), src, m, k, tid, nt);
+		return;
+	}
+#endif
 	const uint64_t tiles = m / 4;
 	const uint64_t start = tiles * tid / nt;
 	const uint64_t end = tiles * (tid + 1) / nt;
@@ -436,6 +476,19 @@ static void pack_weights(void *arg, uint32_t tid, uint32_t nt)
 	pack_matrix(packed, g_llm.emb_ptr, g_llm.vocab_size, dim, tid, nt);
 }
 
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+void llm_pack_w4(void)
+{
+	if (!g_llm.w4_ready) {
+#ifdef CONFIG_LLM_RKNPU
+		rknpu_dense_invalidate();
+#endif
+		tp_run_parallel(pack_weights, g_llm.low_weights);
+		g_llm.w4_ready = true;
+	}
+}
+#endif
+
 #ifdef CONFIG_LLM_SME_PREFILL
 static void enable_sme_worker(void *arg, uint32_t tid, uint32_t nt)
 {
@@ -445,16 +498,34 @@ static void enable_sme_worker(void *arg, uint32_t tid, uint32_t nt)
 }
 #endif
 
-void llm_prepare_weights(uint64_t arena_max_size)
+static void prepare_cpu_weights(uint64_t arena_max_size)
 {
 	if (!g_llm.fp16_scales || g_llm.model_size > arena_max_size - g_llm.arena_size) {
 		return;
 	}
 
 	uint8_t *packed = g_llm.arena_base + g_llm.arena_size;
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	uint64_t start = align128(g_llm.arena_size + g_llm.model_size);
+	/* Reserve one additional row for the bounds used by the exact head. */
+	uint64_t logits = align128((PREFILL_BATCH + 1ULL) * g_llm.vocab_size * sizeof(float));
+	uint64_t weights = align128(g_llm.model_size / 34 * 18 + 18);
+
+	if (start + logits <= arena_max_size && g_llm.prefill_x) {
+		g_llm.verify_logits = (float *)(g_llm.arena_base + start);
+		if (!IS_ENABLED(CONFIG_LLM_RKNPU) && start + logits + weights <= arena_max_size) {
+			g_llm.low_weights = g_llm.arena_base + start + logits;
+		}
+	}
+#endif
 	tp_run_parallel(pack_weights, packed);
 	g_llm.packed_weights = packed;
 	g_llm.arena_size += g_llm.model_size;
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	if (g_llm.verify_logits) {
+		g_llm.arena_size = start + logits + (g_llm.low_weights ? weights : 0);
+	}
+#endif
 
 #ifdef CONFIG_LLM_SME_PREFILL
 	if (g_llm.prefill_x) {
@@ -475,6 +546,61 @@ void llm_prepare_weights(uint64_t arena_max_size)
 		g_llm.arena_size = off + size;
 	}
 #endif
+}
+
+/*
+ * Reserve the NPU scratch behind the CPU weight copies. It holds the cached layer-0 Q weights
+ * and, when the arena allows, the 16 MiB streaming layout of the all-layer QKV mode.
+ */
+static void attach_npu_scratch(uint64_t arena_max_size)
+{
+	if (!IS_ENABLED(CONFIG_LLM_RKNPU) || !g_llm.prefill_x) {
+		return;
+	}
+
+	uint64_t q_bytes = rknpu_runtime_scratch_bytes(PREFILL_BATCH, g_llm.dim, g_llm.q_dim);
+	uint64_t bytes = MAX(q_bytes, RKNPU_STREAM_SCRATCH_BYTES);
+	uint64_t off = align128(g_llm.arena_size);
+
+	if (off <= arena_max_size && bytes > arena_max_size - off) {
+		bytes = q_bytes;
+	}
+	if (off > arena_max_size || bytes > arena_max_size - off ||
+	    rknpu_runtime_attach(g_llm.arena_base + off, bytes, PREFILL_BATCH, g_llm.dim,
+				 g_llm.q_dim, RKNPU_OFFLOAD_LAYER) != 0) {
+		printk("[rknpu] scratch for layer %u Q projection does not fit in the arena\n",
+		       RKNPU_OFFLOAD_LAYER);
+		return;
+	}
+	g_llm.arena_size = off + bytes;
+
+	uint32_t qkv_dim = g_llm.q_dim + 2U * g_llm.kv_dim;
+	int rc = rknpu_runtime_attach_qkv(qkv_dim, g_llm.n_layers);
+
+	if (rc != 0) {
+		printk("[rknpu] no streaming scratch for all-layer QKV (%d, %llu KiB reserved), "
+		       "only layer %u Q can use the NPU\n", rc, (unsigned long long)(bytes >> 10),
+		       RKNPU_OFFLOAD_LAYER);
+	} else {
+		uint64_t start = align128(g_llm.arena_size);
+		if (start <= arena_max_size) {
+			uint64_t avail = arena_max_size - start;
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+			uint64_t weights = align128(g_llm.model_size / 34 * 18 + 18);
+			if (!g_llm.low_weights && weights <= avail) {
+				g_llm.low_weights = g_llm.arena_base + start;
+			}
+#endif
+			g_llm.arena_size = start + rknpu_runtime_cache_weights(
+				g_llm.arena_base + start, avail);
+		}
+	}
+}
+
+void llm_prepare_weights(uint64_t arena_max_size)
+{
+	prepare_cpu_weights(arena_max_size);
+	attach_npu_scratch(arena_max_size);
 }
 
 static void attention_values(float *out, const float *values, const float *scores, uint32_t hd,
@@ -507,12 +633,12 @@ static void attn_head(const float *q_head, uint64_t kv_off, uint64_t pos, float 
 }
 
 /*
- * QK-norm, RoPE, and KV-cache store for KV heads [g0, g1) of one token and their
- * query heads; q, k, v of the token are contiguous starting at q_vec.
+ * QK-norm, RoPE, and optional FP32 KV-cache store for KV heads [g0, g1) of one
+ * token and their query heads; q, k, v of the token are contiguous starting at q_vec.
  */
-static void prepare_qkv_groups(const struct layer_weights *w, uint64_t layer_kv_elems,
-			       uint32_t pos, const float *cosines, const float *sines,
-			       float *q_vec, uint32_t g0, uint32_t g1)
+static void prepare_qkv_groups_ex(const struct layer_weights *w, uint64_t layer_kv_elems,
+				  uint32_t pos, const float *cosines, const float *sines,
+				  float *q_vec, uint32_t g0, uint32_t g1, bool write_fp32_kv)
 {
 	uint32_t hd = g_llm.head_dim;
 	uint32_t ratio = g_llm.n_heads / g_llm.n_kv_heads;
@@ -531,24 +657,37 @@ static void prepare_qkv_groups(const struct layer_weights *w, uint64_t layer_kv_
 	rope_apply(q_vec + (size_t)g0 * ratio * hd, cosines, sines, (g1 - g0) * ratio, hd);
 	rope_apply(k_vec + (size_t)g0 * hd, cosines, sines, g1 - g0, hd);
 
-	uint64_t stride = (uint64_t)g_llm.max_seq * hd;
-	for (uint32_t h = g0; h < g1; h++) {
-		uint64_t off = layer_kv_elems + h * stride + (uint64_t)pos * hd;
-		memcpy(g_llm.buf_k_cache + off, k_vec + (size_t)h * hd, hd * sizeof(float));
-		memcpy(g_llm.buf_v_cache + off, v_vec + (size_t)h * hd, hd * sizeof(float));
+	if (write_fp32_kv) {
+		uint64_t stride = (uint64_t)g_llm.max_seq * hd;
+
+		for (uint32_t h = g0; h < g1; h++) {
+			uint64_t off = layer_kv_elems + h * stride + (uint64_t)pos * hd;
+			memcpy(g_llm.buf_k_cache + off, k_vec + (size_t)h * hd, hd * sizeof(float));
+			memcpy(g_llm.buf_v_cache + off, v_vec + (size_t)h * hd, hd * sizeof(float));
+		}
 	}
 }
 
-static void prepare_qkv(const struct layer_weights *w, uint64_t layer_kv_elems,
-			uint32_t pos, const float *cosines, const float *sines, float *q_vec)
+static void prepare_qkv_groups(const struct layer_weights *w, uint64_t layer_kv_elems,
+			       uint32_t pos, const float *cosines, const float *sines,
+			       float *q_vec, uint32_t g0, uint32_t g1)
 {
-	prepare_qkv_groups(w, layer_kv_elems, pos, cosines, sines, q_vec, 0, g_llm.n_kv_heads);
+	prepare_qkv_groups_ex(w, layer_kv_elems, pos, cosines, sines, q_vec, g0, g1, true);
+}
+
+static void prepare_qkv(const struct layer_weights *w, uint64_t layer_kv_elems,
+			uint32_t pos, const float *cosines, const float *sines, float *q_vec,
+			bool write_fp32_kv)
+{
+	prepare_qkv_groups_ex(w, layer_kv_elems, pos, cosines, sines, q_vec, 0, g_llm.n_kv_heads,
+			      write_fp32_kv);
 }
 
 /* Decode state for the fused qkv and gate_up epilogues */
 struct decode_layer {
 	const struct layer_weights *w;
 	uint64_t layer_kv_elems;
+	uint32_t kv_base;
 	uint32_t pos;
 	float    att_scale;
 };
@@ -562,14 +701,21 @@ static void qkv_attn_epilogue(void *arg, uint64_t u0, uint64_t u1, uint32_t tid)
 	uint32_t ratio = g_llm.n_heads / g_llm.n_kv_heads;
 	uint64_t kv_head_stride = (uint64_t)g_llm.max_seq * hd;
 
-	prepare_qkv_groups(dl->w, dl->layer_kv_elems, dl->pos, g_llm.buf_cos, g_llm.buf_sin,
+	uint64_t start = rknpu_trace_start();
+	prepare_qkv_groups(dl->w, dl->layer_kv_elems, dl->kv_base + dl->pos,
+			   g_llm.buf_cos, g_llm.buf_sin,
 			   g_llm.buf_q, (uint32_t)u0, (uint32_t)u1);
+	rknpu_trace_end(start, RKNPU_TRK_CPU, OP_QKV_PREP, tid);
+	start = rknpu_trace_start();
 	for (uint32_t h = (uint32_t)u0 * ratio; h < (uint32_t)u1 * ratio; h++) {
-		uint64_t kv_off = dl->layer_kv_elems + (uint64_t)(h / ratio) * kv_head_stride;
+		uint64_t kv_off = dl->layer_kv_elems +
+				  (uint64_t)(h / ratio) * kv_head_stride +
+				  (uint64_t)dl->kv_base * hd;
 		attn_head(g_llm.buf_q + (size_t)h * hd, kv_off, dl->pos, dl->att_scale,
 			  g_llm.buf_att_scr + (size_t)h * g_llm.max_seq,
 			  g_llm.buf_att_out + (size_t)h * hd);
 	}
+	rknpu_trace_end(start, RKNPU_TRK_CPU, OP_CPU_ATTN, tid);
 }
 
 /* After gate and up rows of 32-wide hidden blocks [u0, u1) are done: SiLU and quantize */
@@ -579,8 +725,11 @@ static void silu_quant_epilogue(void *arg, uint64_t u0, uint64_t u1, uint32_t ti
 	ARG_UNUSED(tid);
 	uint64_t i0 = u0 * 32ULL, n = (u1 - u0) * 32ULL;
 
-	silu_mul(g_llm.buf_gate + i0, g_llm.buf_up + i0, (uint32_t)n);
-	quantize_x_q8_0_arm64(g_llm.buf_gate + i0, g_llm.buf_hq + i0, g_llm.buf_hs + u0, n);
+	RKNPU_TRACE_CPU(OP_SWIGLU, tid,
+			silu_mul(g_llm.buf_gate + i0, g_llm.buf_up + i0, (uint32_t)n));
+	RKNPU_TRACE_CPU(OP_QUANT, tid,
+			quantize_x_q8_0_arm64(g_llm.buf_gate + i0, g_llm.buf_hq + i0,
+					       g_llm.buf_hs + u0, n));
 }
 
 static inline void embed_token(uint32_t token, float *out)
@@ -635,8 +784,10 @@ static void lm_head_epilogue(void *arg, uint64_t u0, uint64_t u1, uint32_t tid)
 {
 	const float *logits = arg;
 	struct logit_candidate *slot = &lm_candidates[tid];
+	uint64_t start = rknpu_trace_start();
 	slot->index = max_logit_range(logits, u0 * DECODE_BLOCK_ROWS, u1 * DECODE_BLOCK_ROWS,
 				      slot->index);
+	rknpu_trace_end(start, RKNPU_TRK_CPU, OP_ARGMAX, tid);
 }
 
 static void residual_epilogue(void *arg, uint64_t u0, uint64_t u1, uint32_t tid)
@@ -659,12 +810,62 @@ static inline void compute_output_logits(float *x, const float *residual, bool p
 {
 	uint32_t dim = g_llm.dim;
 	uint64_t start = prof ? k_cycle_get_64() : 0;
+#ifdef CONFIG_LLM_RKNPU
+	if (!residual && !g_llm.need_logits && rknpu_runtime_has_lmhead_argmax()) {
+		uint32_t best_tok = 0U;
+		int rc = rknpu_runtime_rmsnorm_lmhead_argmax(x, g_llm.final_norm_ptr,
+							     g_llm.rms_eps, &best_tok);
+
+		if (rc == 0) {
+			g_llm.greedy_token = best_tok;
+			if (prof) {
+				g_prof.cyc_mm_lmhead += k_cycle_get_64() - start;
+				g_prof.steps++;
+			}
+			return;
+		}
+		if (rknpu_runtime_dense_error() != 0) {
+			return;
+		}
+	}
+#endif
+	uint64_t trace = rknpu_trace_start();
 	if (residual) {
 		rmsnorm_add_arm64(x, x, g_llm.final_norm_ptr, dim, residual, g_llm.rms_eps);
 	} else {
 		rmsnorm_arm64(x, x, g_llm.final_norm_ptr, dim, g_llm.rms_eps);
 	}
+	rknpu_trace_end(trace, RKNPU_TRK_CPU, OP_RMSNORM, 1);
 	uint64_t norm_done = prof ? k_cycle_get_64() : 0;
+#ifdef CONFIG_LLM_RKNPU
+	if (!g_llm.need_logits && rknpu_runtime_has_lmhead_argmax()) {
+		uint32_t best_tok = 0U;
+		int rc = rknpu_runtime_lmhead_argmax(x, 1U, dim, &best_tok);
+
+		if (rc == 0) {
+			g_llm.greedy_token = best_tok;
+			if (prof) {
+				g_prof.cyc_rmsnorm += norm_done - start;
+				g_prof.cyc_mm_lmhead += k_cycle_get_64() - norm_done;
+				g_prof.steps++;
+			}
+			return;
+		}
+		if (rknpu_runtime_dense_error() != 0) {
+			return;
+		}
+	}
+#endif
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	if (!rknpu_runtime_dense() && g_llm.exact_enabled && exact_head_run(x)) {
+		if (prof) {
+			g_prof.cyc_rmsnorm += norm_done - start;
+			g_prof.cyc_mm_lmhead += k_cycle_get_64() - norm_done;
+			g_prof.steps++;
+		}
+		return;
+	}
+#endif
 	float *logits = g_llm.buf_logits;
 	uint32_t nt = tp_get_threads();
 	uint32_t best = 0;
@@ -681,6 +882,7 @@ static inline void compute_output_logits(float *x, const float *residual, bool p
 		};
 		tp_matmul_q8_0_fused(&head, x);
 		selection_start = prof ? k_cycle_get_64() : 0;
+		trace = rknpu_trace_start();
 		for (uint32_t t = 0; t < nt; t++) {
 			uint32_t candidate = lm_candidates[t].index;
 			if (candidate != UINT32_MAX &&
@@ -691,8 +893,22 @@ static inline void compute_output_logits(float *x, const float *residual, bool p
 	} else {
 		tp_matmul_q8_0(g_llm.emb_ptr, x, logits, g_llm.vocab_size, dim);
 		selection_start = prof ? k_cycle_get_64() : 0;
+		trace = rknpu_trace_start();
 		best = llm_sample_greedy(logits, g_llm.vocab_size);
 	}
+	rknpu_trace_end(trace, RKNPU_TRK_CPU, OP_ARGMAX, 1);
+#ifdef CONFIG_LLM_RKNPU
+	if (g_llm.need_logits && rknpu_runtime_dense() &&
+	    (rknpu_runtime_dense_mode() == RKNPU_DENSE_W4A8_CERT ||
+	     rknpu_runtime_dense_mode() == RKNPU_DENSE_W4A8_HQ) &&
+	    rknpu_runtime_dense_error() == 0) {
+		uint32_t cert_tok = best;
+
+		if (rknpu_runtime_lmhead_argmax(x, 1U, dim, &cert_tok) == 0) {
+			best = cert_tok;
+		}
+	}
+#endif
 	g_llm.greedy_token = best;
 	if (prof) {
 		g_prof.cyc_rmsnorm += norm_done - start;
@@ -701,6 +917,68 @@ static inline void compute_output_logits(float *x, const float *residual, bool p
 		g_prof.steps++;
 	}
 }
+
+#ifdef CONFIG_LLM_RKNPU
+struct dense_fp16_decode_ctx {
+	const struct decode_layer *dl;
+	uint32_t layer;
+	int err;
+};
+
+static void dense_qkv_attn_fp16_work(void *arg, uint32_t tid, uint32_t nt)
+{
+	struct dense_fp16_decode_ctx *ctx = arg;
+	const struct decode_layer *dl = ctx->dl;
+	uint32_t n_kv = g_llm.n_kv_heads;
+	uint32_t g0 = (uint32_t)((uint64_t)n_kv * tid / nt);
+	uint32_t g1 = (uint32_t)((uint64_t)n_kv * (tid + 1U) / nt);
+
+	if (g0 < g1) {
+		uint64_t start = rknpu_trace_start();
+
+		prepare_qkv_groups_ex(dl->w, dl->layer_kv_elems, dl->kv_base + dl->pos,
+				      g_llm.buf_cos, g_llm.buf_sin,
+				      g_llm.buf_q, g0, g1, false);
+		rknpu_trace_end(start, RKNPU_TRK_CPU, OP_QKV_PREP, tid);
+		start = rknpu_trace_start();
+		int rc = rknpu_runtime_attn_kv_append_decode_heads_range(
+			ctx->layer, dl->kv_base, dl->pos, g0, g1,
+			g_llm.buf_q, g_llm.buf_k, g_llm.buf_v, g_llm.buf_att_out);
+		rknpu_trace_end(start, RKNPU_TRK_CPU, OP_CPU_ATTN, tid);
+		if (rc != 0) {
+			ctx->err = rc;
+		}
+	}
+}
+
+static void dense_qkv_attn_fp32_work(void *arg, uint32_t tid, uint32_t nt)
+{
+	struct decode_layer *dl = arg;
+	uint32_t n_kv = g_llm.n_kv_heads;
+	uint32_t g0 = (uint32_t)((uint64_t)n_kv * tid / nt);
+	uint32_t g1 = (uint32_t)((uint64_t)n_kv * (tid + 1U) / nt);
+
+	if (g0 < g1) {
+		qkv_attn_epilogue(dl, g0, g1, tid);
+	}
+}
+
+static void dense_silu_only_work(void *arg, uint32_t tid, uint32_t nt)
+{
+	ARG_UNUSED(arg);
+	uint32_t blocks = g_llm.hidden_dim / 32U;
+	uint32_t b0 = (uint32_t)((uint64_t)blocks * tid / nt);
+	uint32_t b1 = (uint32_t)((uint64_t)blocks * (tid + 1U) / nt);
+
+	if (b0 < b1) {
+		uint64_t i0 = (uint64_t)b0 * 32ULL;
+		uint32_t n = (b1 - b0) * 32U;
+
+		RKNPU_TRACE_CPU(OP_SWIGLU, tid,
+				silu_mul(g_llm.buf_gate + i0, g_llm.buf_up + i0, n));
+	}
+}
+#endif
 
 static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 {
@@ -728,13 +1006,103 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 		struct layer_weights w = get_layer_weights(l);
 
 		uint64_t ta = prof ? k_cycle_get_64() : 0;
-		rmsnorm_arm64(g_llm.buf_xb, g_llm.buf_x, w.in_norm, dim, g_llm.rms_eps);
+		rknpu_trace_layer(l);
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_dense_wants_f32()) {
+			struct decode_layer dl = {
+				.w = &w,
+				.layer_kv_elems = (uint64_t)l * g_llm.max_seq * kv_dim,
+				.kv_base = g_llm.kv_base,
+				.pos = pos,
+				.att_scale = att_scale,
+			};
+			uint32_t qkv_dim = q_dim + 2U * kv_dim;
+
+			/* Fused RMSNorm + QKV projection directly from buf_x (zero buf_xb). */
+			rknpu_runtime_rmsnorm_linear_f32(w.qkv, g_llm.buf_x, w.in_norm,
+							 g_llm.rms_eps, g_llm.buf_q,
+							 dim, qkv_dim, qkv_dim, false);
+			if (rknpu_runtime_dense_error() != 0) {
+				return;
+			}
+			if (rknpu_runtime_attn_enabled()) {
+				struct dense_fp16_decode_ctx fctx = {
+					.dl = &dl,
+					.layer = l,
+					.err = 0,
+				};
+
+				tp_run_parallel(dense_qkv_attn_fp16_work, &fctx);
+				if (fctx.err == 0) {
+					rknpu_runtime_attn_kv_commit(l, dl.kv_base + pos,
+								     dl.kv_base + pos + 1U);
+				}
+			} else {
+				tp_run_parallel(dense_qkv_attn_fp32_work, &dl);
+			}
+			if (rknpu_runtime_dense_error() != 0) {
+				return;
+			}
+			uint64_t tc = prof ? k_cycle_get_64() : 0;
+
+			rknpu_runtime_linear_f32(w.o, g_llm.buf_att_out, q_dim, g_llm.buf_x,
+						 1U, q_dim, dim, dim, true);
+			if (rknpu_runtime_dense_error() != 0) {
+				return;
+			}
+			uint64_t tf = prof ? k_cycle_get_64() : 0;
+
+			if (rknpu_runtime_dense_has_ffn_layer(l)) {
+				rknpu_runtime_rmsnorm_ffn(w.gate_up, w.down, g_llm.buf_x,
+							  w.post_norm, g_llm.rms_eps,
+							  g_llm.buf_x, dim, dim, hdim, true);
+				if (rknpu_runtime_dense_error() != 0) {
+					return;
+				}
+				uint64_t tk = prof ? k_cycle_get_64() : 0;
+
+				if (prof) {
+					g_prof.cyc_mm_qkv += (tc - ta);
+					g_prof.cyc_mm_oproj += (tf - tc);
+					g_prof.cyc_mm_gate_up += (tk - tf);
+				}
+			} else {
+				rknpu_runtime_rmsnorm_linear_f32(w.gate_up, g_llm.buf_x,
+								 w.post_norm, g_llm.rms_eps,
+								 g_llm.buf_gate, dim, 2U * hdim,
+								 2U * hdim, false);
+				if (rknpu_runtime_dense_error() != 0) {
+					return;
+				}
+				tp_run_parallel(dense_silu_only_work, NULL);
+				uint64_t tj = prof ? k_cycle_get_64() : 0;
+
+				rknpu_runtime_linear_f32(w.down, g_llm.buf_gate, hdim, g_llm.buf_x,
+							 1U, hdim, dim, dim, true);
+				if (rknpu_runtime_dense_error() != 0) {
+					return;
+				}
+				uint64_t tk = prof ? k_cycle_get_64() : 0;
+
+				if (prof) {
+					g_prof.cyc_mm_qkv += (tc - ta);
+					g_prof.cyc_mm_oproj += (tf - tc);
+					g_prof.cyc_mm_gate_up += (tj - tf);
+					g_prof.cyc_mm_down += (tk - tj);
+				}
+			}
+			continue;
+		}
+#endif
+		RKNPU_TRACE_CPU(OP_RMSNORM, 1,
+				rmsnorm_arm64(g_llm.buf_xb, g_llm.buf_x, w.in_norm, dim, g_llm.rms_eps));
 		uint64_t tb = prof ? k_cycle_get_64() : 0;
 
 		/* Each dispatch names the following matrix so idle threads can prefetch it */
 		struct decode_layer dl = {
 			.w = &w,
 			.layer_kv_elems = (uint64_t)l * g_llm.max_seq * kv_dim,
+			.kv_base = g_llm.kv_base,
 			.pos = pos,
 			.att_scale = att_scale,
 		};
@@ -749,11 +1117,34 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 		uint64_t tc = prof ? k_cycle_get_64() : 0;
 
 		tp_set_next(w.gate_up, hdim, dim);
-		struct tp_matmul_desc o = residual_projection(w.o, q_dim);
-		tp_matmul_q8_0_fused(&o, g_llm.buf_att_out);
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_dense_wants_f32()) {
+			rknpu_runtime_linear_f32(w.o, g_llm.buf_att_out, q_dim, g_llm.buf_x,
+						 1U, q_dim, dim, dim, true);
+		} else
+#endif
+		{
+			struct tp_matmul_desc o = residual_projection(w.o, q_dim);
+			tp_matmul_q8_0_fused(&o, g_llm.buf_att_out);
+		}
 		uint64_t tf = prof ? k_cycle_get_64() : 0;
-		rmsnorm_arm64(g_llm.buf_xb, g_llm.buf_x, w.post_norm, dim, g_llm.rms_eps);
+		RKNPU_TRACE_CPU(OP_RMSNORM, 1,
+				rmsnorm_arm64(g_llm.buf_xb, g_llm.buf_x, w.post_norm, dim, g_llm.rms_eps));
 		uint64_t th = prof ? k_cycle_get_64() : 0;
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_dense_has_ffn_layer(l)) {
+			rknpu_runtime_ffn(w.gate_up, w.down, g_llm.buf_xb, dim, g_llm.buf_x, dim,
+					  1U, dim, hdim, true);
+			uint64_t tk = prof ? k_cycle_get_64() : 0;
+			if (prof) {
+				g_prof.cyc_rmsnorm += (tb - ta) + (th - tf);
+				g_prof.cyc_mm_qkv += (tc - tb);
+				g_prof.cyc_mm_oproj += (tf - tc);
+				g_prof.cyc_mm_gate_up += (tk - th);
+			}
+			continue;
+		}
+#endif
 		struct tp_matmul_desc gate_up = {
 			.W = w.gate_up, .out = g_llm.buf_gate, .K = dim, .units = hdim / 32U,
 			.n_pieces = 2, .piece_off = { 0, hdim }, .piece_rows = { 32, 32 },
@@ -770,8 +1161,16 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 		} else {
 			tp_set_next(NULL, 0, 0);
 		}
-		struct tp_matmul_desc down = residual_projection(w.down, hdim);
-		tp_matmul_q8_0_quantized(&down, g_llm.buf_hq, g_llm.buf_hs);
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_dense_wants_f32()) {
+			rknpu_runtime_linear_f32(w.down, g_llm.buf_gate, hdim, g_llm.buf_x,
+						 1U, hdim, dim, dim, true);
+		} else
+#endif
+		{
+			struct tp_matmul_desc down = residual_projection(w.down, hdim);
+			tp_matmul_q8_0_quantized(&down, g_llm.buf_hq, g_llm.buf_hs);
+		}
 		uint64_t tk = prof ? k_cycle_get_64() : 0;
 		if (prof) {
 			g_prof.cyc_rmsnorm += (tb - ta) + (th - tf);
@@ -783,6 +1182,7 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 	}
 
 	if (compute_logits) {
+		rknpu_trace_layer(g_llm.n_layers);
 		tp_set_next(get_layer_weights(0).qkv, q_dim, dim);
 		compute_output_logits(g_llm.buf_x, NULL, prof);
 	}
@@ -795,7 +1195,9 @@ static void forward_step(uint32_t token_id, uint32_t pos, bool compute_logits)
 void llm_forward(uint32_t token_id, uint32_t pos, bool compute_logits)
 {
 	unsigned int key = IS_ENABLED(CONFIG_LLM_HVF) ? arch_irq_lock() : 0;
+	rknpu_trace_step(OP_STEP_BEGIN, pos);
 	forward_step(token_id, pos, compute_logits);
+	rknpu_trace_step(OP_STEP_END, pos);
 	if (IS_ENABLED(CONFIG_LLM_HVF)) {
 		arch_irq_unlock(key);
 	}
@@ -805,10 +1207,12 @@ void llm_forward(uint32_t token_id, uint32_t pos, bool compute_logits)
 struct prefill_stage {
 	const struct layer_weights *w;
 	uint64_t layer_kv_elems;
+	uint32_t kv_base;
 	uint32_t pos;
 	uint32_t count;
 	uint32_t first;
 	float    att_scale;
+	bool     skip_fp32_kv;
 };
 
 struct prefill_norm {
@@ -822,16 +1226,15 @@ static void prefill_norm_work(void *arg, uint32_t tid, uint32_t nt)
 {
 	const struct prefill_norm *norm = arg;
 	uint32_t dim = g_llm.dim;
-	uint64_t att_dim = MAX(g_llm.q_dim, dim);
 
 	for (uint32_t t = norm->first + tid; t < norm->first + norm->count; t += nt) {
 		float *x = g_llm.prefill_x + (size_t)t * dim;
-		float *xb = g_llm.prefill_xb + t * att_dim;
+		float *nb = g_llm.prefill_norm_buf + (size_t)t * dim;
 		if (norm->residual) {
 			const float *delta = g_llm.prefill_tmp + (size_t)t * dim;
-			rmsnorm_add_arm64(xb, x, norm->weights, dim, delta, g_llm.rms_eps);
+			rmsnorm_add_arm64(nb, x, norm->weights, dim, delta, g_llm.rms_eps);
 		} else {
-			rmsnorm_arm64(xb, x, norm->weights, dim, g_llm.rms_eps);
+			rmsnorm_arm64(nb, x, norm->weights, dim, g_llm.rms_eps);
 		}
 	}
 }
@@ -844,8 +1247,8 @@ static void prefill_qkv_work(void *arg, uint32_t tid, uint32_t nt)
 
 	for (uint32_t t = tid; t < st->count; t += nt) {
 		const float *cs = g_llm.prefill_rope + (size_t)t * hd;
-		prepare_qkv(st->w, st->layer_kv_elems, st->pos + t, cs, cs + hd / 2U,
-			    g_llm.prefill_qkv + t * qkv_dim);
+		prepare_qkv(st->w, st->layer_kv_elems, st->kv_base + st->pos + t, cs, cs + hd / 2U,
+			    g_llm.prefill_qkv + t * qkv_dim, !st->skip_fp32_kv);
 	}
 }
 
@@ -855,9 +1258,9 @@ static void prefill_attn_work(void *arg, uint32_t tid, uint32_t nt)
 	const struct prefill_stage *st = arg;
 	uint32_t hd = g_llm.head_dim;
 	uint32_t n_heads = g_llm.n_heads;
+	uint32_t q_dim = g_llm.q_dim;
 	uint32_t gqa_ratio = n_heads / g_llm.n_kv_heads;
-	uint64_t qkv_dim = (uint64_t)g_llm.q_dim + 2ULL * g_llm.kv_dim;
-	uint64_t att_dim = MAX(g_llm.q_dim, g_llm.dim);
+	uint64_t qkv_dim = (uint64_t)q_dim + 2ULL * g_llm.kv_dim;
 	uint64_t kv_head_stride = (uint64_t)g_llm.max_seq * hd;
 	uint32_t items = st->count * n_heads;
 	float *scr = g_llm.prefill_scr + (size_t)tid * g_llm.max_seq;
@@ -865,9 +1268,11 @@ static void prefill_attn_work(void *arg, uint32_t tid, uint32_t nt)
 	for (uint32_t i = items * tid / nt; i < items * (tid + 1U) / nt; i++) {
 		uint32_t t = st->first + i / n_heads;
 		uint32_t h = i % n_heads;
-		uint64_t kv_off = st->layer_kv_elems + (uint64_t)(h / gqa_ratio) * kv_head_stride;
+		uint64_t kv_off = st->layer_kv_elems +
+				  (uint64_t)(h / gqa_ratio) * kv_head_stride +
+				  (uint64_t)st->kv_base * hd;
 		attn_head(g_llm.prefill_qkv + t * qkv_dim + (size_t)h * hd, kv_off, st->pos + t,
-			  st->att_scale, scr, g_llm.prefill_xb + t * att_dim + (size_t)h * hd);
+			  st->att_scale, scr, g_llm.prefill_att_buf + (size_t)t * q_dim + (size_t)h * hd);
 	}
 }
 
@@ -877,21 +1282,55 @@ static void prefill_silu_work(void *arg, uint32_t tid, uint32_t nt)
 	uint64_t hidden = g_llm.hidden_dim;
 
 	for (uint32_t t = st->first + tid; t < st->first + st->count; t += nt) {
-		float *g = g_llm.prefill_gate + t * 2ULL * hidden;
-		silu_mul(g, g + hidden, (uint32_t)hidden);
+		const float *g = g_llm.prefill_gate + t * 2ULL * hidden;
+		float *dst = g_llm.prefill_silu_buf + (size_t)t * hidden;
+
+		silu_mul_to(dst, g, g + hidden, (uint32_t)hidden);
 	}
 }
 
-static void prefill_batch(const uint32_t *tokens, uint32_t count, uint32_t pos, bool last)
+/*
+ * Batched QKV projection. The NPU may cover the leading weight rows: the Q rows of layer 0, or
+ * all QKV rows of every layer in the all-layer mode. Uncovered rows, rejected NPU results and
+ * validation references use the CPU Q8_0 kernels, which quantize norm_buf on each call.
+ */
+static void prefill_qkv_projection(uint32_t layer, const struct layer_weights *w,
+				   const float *norm_buf, uint32_t count)
+{
+	uint32_t dim = g_llm.dim;
+	uint32_t q_dim = g_llm.q_dim;
+	uint64_t qkv_dim = (uint64_t)q_dim + 2ULL * g_llm.kv_dim;
+	uint64_t dim_stride = (uint64_t)dim + (dim >> g_llm.scale_shift);
+	float *out = g_llm.prefill_qkv;
+
+	bool npu = rknpu_runtime_run(layer, w->qkv, g_llm.fp16_scales != 0U, norm_buf, dim, count);
+	bool validate = npu && rknpu_runtime_validating();
+	uint64_t npu_rows = npu ? MIN((uint64_t)rknpu_runtime_pending_cols(), qkv_dim) : 0U;
+
+	if (!npu || validate) {
+		tp_matmul_q8_0_batch(w->qkv, norm_buf, dim, out, qkv_dim, qkv_dim, dim, count);
+	} else if (npu_rows < qkv_dim) {
+		/* The Q, K and V rows are contiguous in the weight matrix */
+		tp_matmul_q8_0_batch(w->qkv + npu_rows * dim_stride, norm_buf, dim, out + npu_rows,
+				     qkv_dim, qkv_dim - npu_rows, dim, count);
+	}
+
+	if (npu && !rknpu_runtime_commit(out, qkv_dim, validate ? out : NULL, qkv_dim) &&
+	    !validate) {
+		tp_matmul_q8_0_batch(w->qkv, norm_buf, dim, out, qkv_dim, npu_rows, dim, count);
+	}
+}
+
+static void prefill_batch_body(const uint32_t *tokens, uint32_t count, uint32_t pos, bool last,
+			  uint32_t *predictions)
 {
 	uint32_t dim = g_llm.dim;
 	uint64_t hidden = g_llm.hidden_dim;
 	uint32_t q_dim = g_llm.q_dim;
 	uint32_t hd = g_llm.head_dim;
-	uint64_t qkv_dim = (uint64_t)q_dim + 2ULL * g_llm.kv_dim;
-	uint64_t att_dim = MAX(q_dim, dim);
 	float *xs = g_llm.prefill_x;
-	float *xb = g_llm.prefill_xb;
+	float *norm_buf = g_llm.prefill_norm_buf;
+	float *att_buf = g_llm.prefill_att_buf;
 	float *tmp = g_llm.prefill_tmp;
 
 	uint64_t t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
@@ -903,28 +1342,50 @@ static void prefill_batch(const uint32_t *tokens, uint32_t count, uint32_t pos, 
 	pf_charge(PF_EMBED, t0, q0);
 
 	/* Every projection streams its weights once and applies them to the whole batch */
+#ifdef CONFIG_LLM_RKNPU
+	bool use_npu_attn = rknpu_runtime_attn_enabled();
+	uint64_t qkv_dim_full = (uint64_t)q_dim + 2ULL * g_llm.kv_dim;
+#else
+	bool use_npu_attn = false;
+#endif
 	for (uint32_t l = 0; l < g_llm.n_layers; l++) {
 		struct layer_weights w = get_layer_weights(l);
 		struct prefill_stage st = {
 			.w = &w,
 			.layer_kv_elems = (uint64_t)l * g_llm.max_seq * g_llm.kv_dim,
+			.kv_base = g_llm.kv_base,
 			.pos = pos,
 			.count = count,
 			.att_scale = 1.0f / sqrtf((float)hd),
+			.skip_fp32_kv = use_npu_attn,
 		};
 
 		struct prefill_norm norm = {.weights = w.in_norm, .count = count, .residual = l != 0};
+		rknpu_trace_layer(l);
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_run_parallel(prefill_norm_work, &norm);
+		RKNPU_TRACE_CPU(OP_RMSNORM, count, tp_run_parallel(prefill_norm_work, &norm));
 		pf_charge(PF_NORM, t0, q0);
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_matmul_q8_0_batch(w.qkv, xb, att_dim, g_llm.prefill_qkv, qkv_dim, qkv_dim, dim,
-				     count);
+		prefill_qkv_projection(l, &w, norm_buf, count);
 		pf_charge(PF_MM_QKV, t0, q0);
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_run_parallel(prefill_qkv_work, &st);
+		{
+			uint64_t qtr = rknpu_trace_start();
+
+			tp_run_parallel(prefill_qkv_work, &st);
+#ifdef CONFIG_LLM_RKNPU
+			if (use_npu_attn) {
+				rknpu_runtime_attn_kv_append(
+					l, g_llm.kv_base + pos, count,
+					g_llm.prefill_qkv + g_llm.q_dim, (uint32_t)qkv_dim_full,
+					g_llm.prefill_qkv + g_llm.q_dim + g_llm.kv_dim,
+					(uint32_t)qkv_dim_full);
+			}
+#endif
+			rknpu_trace_end(qtr, RKNPU_TRK_CPU, OP_QKV_PREP, count);
+		}
 		pf_charge(PF_QKV_PREP, t0, q0);
-		if (l + 1U == g_llm.n_layers) {
+		if (!predictions && l + 1U == g_llm.n_layers) {
 			/* Later batches only need these tokens' cached keys and values. */
 			if (!last) {
 				return;
@@ -933,41 +1394,360 @@ static void prefill_batch(const uint32_t *tokens, uint32_t count, uint32_t pos, 
 			st.count = 1;
 		}
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_run_parallel(prefill_attn_work, &st);
+#ifdef CONFIG_LLM_RKNPU
+		if (use_npu_attn) {
+			uint32_t q_pos = pos + st.first;
+			uint32_t q_m = st.count;
+			const float *q_ptr = g_llm.prefill_qkv + (size_t)st.first * qkv_dim_full;
+			float *o_ptr = att_buf + (size_t)st.first * q_dim;
+
+			if ((uint64_t)q_m * (uint64_t)(q_pos + q_m) >= 2048ULL) {
+				rknpu_runtime_attn_prefill_range(l, g_llm.kv_base, q_pos, q_m,
+								 q_ptr, (uint32_t)qkv_dim_full,
+								 o_ptr, q_dim);
+			} else {
+				RKNPU_TRACE_CPU(OP_CPU_ATTN, q_m,
+						rknpu_runtime_attn_decode_batch_range(
+							l, g_llm.kv_base, q_pos, q_m,
+							q_ptr, (uint32_t)qkv_dim_full,
+							o_ptr, q_dim));
+			}
+		} else
+#endif
+		{
+			rknpu_trace_npu(OP_NPU_ATTN);
+			RKNPU_TRACE_CPU(OP_CPU_ATTN, st.count, tp_run_parallel(prefill_attn_work, &st));
+		}
 		pf_charge(PF_ATTN, t0, q0);
 
-		float *att = xb + st.first * att_dim;
+		float *att = att_buf + (size_t)st.first * q_dim;
+		float *norm_slice = norm_buf + (size_t)st.first * dim;
 		float *delta = tmp + (size_t)st.first * dim;
 		float *gate = g_llm.prefill_gate + st.first * 2ULL * hidden;
+		float *silu = g_llm.prefill_silu_buf + (size_t)st.first * hidden;
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_matmul_q8_0_batch(w.o, att, att_dim, delta, dim, dim, q_dim, st.count);
+		tp_matmul_q8_0_batch(w.o, att, q_dim, delta, dim, dim, q_dim, st.count);
 		pf_charge(PF_MM_O, t0, q0);
 		norm.weights = w.post_norm;
 		norm.residual = true;
 		norm.first = st.first;
 		norm.count = st.count;
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_run_parallel(prefill_norm_work, &norm);
+		RKNPU_TRACE_CPU(OP_RMSNORM, st.count, tp_run_parallel(prefill_norm_work, &norm));
 		pf_charge(PF_NORM, t0, q0);
 
-		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_matmul_q8_0_batch(w.gate_up, att, att_dim, gate, 2ULL * hidden,
-				     2ULL * hidden, dim, st.count);
-		pf_charge(PF_MM_GATE_UP, t0, q0);
-		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_run_parallel(prefill_silu_work, &st);
-		pf_charge(PF_SILU, t0, q0);
-		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
-		tp_matmul_q8_0_batch(w.down, gate, 2ULL * hidden, delta, dim, dim, hidden, st.count);
-		pf_charge(PF_MM_DOWN, t0, q0);
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_dense_has_ffn_layer_m(l, st.count)) {
+			t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
+			rknpu_runtime_ffn(w.gate_up, w.down, norm_slice, dim, delta, dim,
+					  st.count, dim, (uint32_t)hidden, false);
+			pf_charge(PF_MM_GATE_UP, t0, q0);
+		} else
+#endif
+		{
+			t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
+			tp_matmul_q8_0_batch(w.gate_up, norm_slice, dim, gate, 2ULL * hidden,
+					     2ULL * hidden, dim, st.count);
+			pf_charge(PF_MM_GATE_UP, t0, q0);
+			t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
+			RKNPU_TRACE_CPU(OP_SWIGLU, st.count, tp_run_parallel(prefill_silu_work, &st));
+			pf_charge(PF_SILU, t0, q0);
+			t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
+			tp_matmul_q8_0_batch(w.down, silu, hidden, delta, dim, dim, hidden,
+					     st.count);
+			pf_charge(PF_MM_DOWN, t0, q0);
+		}
 	}
 
+	rknpu_trace_layer(g_llm.n_layers);
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+	if (predictions) {
+		uint32_t vocab = g_llm.vocab_size;
+		uint64_t start = rknpu_trace_start();
+
+		for (uint32_t i = 0; i < count; i++) {
+			float *row = xs + (size_t)i * dim;
+			rmsnorm_add_arm64(row, row, g_llm.final_norm_ptr, dim,
+					  tmp + (size_t)i * dim, g_llm.rms_eps);
+		}
+		rknpu_trace_end(start, RKNPU_TRK_CPU, OP_RMSNORM, count);
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_has_lmhead_argmax()) {
+			uint32_t seeds[PREFILL_BATCH];
+
+			for (uint32_t i = 0; i + 1U < count; ++i) {
+				seeds[i] = tokens[i + 1U];
+			}
+			seeds[count - 1U] = UINT32_MAX;
+			(void)rknpu_runtime_lmhead_argmax_seeded(xs, count, dim, seeds,
+								 predictions);
+			return;
+		}
+#endif
+		float *out = g_llm.verify_logits;
+		tp_matmul_q8_0_batch(g_llm.emb_ptr, xs, dim, out, vocab, vocab, dim, count);
+		start = rknpu_trace_start();
+		for (uint32_t i = 0; i < count; i++) {
+			predictions[i] = max_logit_range(out + (size_t)i * vocab, 0, vocab, UINT32_MAX);
+		}
+		rknpu_trace_end(start, RKNPU_TRK_CPU, OP_ARGMAX, count);
+		return;
+	}
+#endif
 	if (last) {
 		size_t last_row = (size_t)(count - 1) * dim;
 		t0 = pf_now(), q0 = g_pprof.cyc[PF_QUANT];
 		compute_output_logits(xs + last_row, tmp + last_row, false);
 		pf_charge(PF_LOGITS, t0, q0);
 	}
+}
+
+static void prefill_batch(const uint32_t *tokens, uint32_t count, uint32_t pos, bool last,
+			  uint32_t *predictions)
+{
+	rknpu_trace_step(OP_STEP_BEGIN, pos);
+	prefill_batch_body(tokens, count, pos, last, predictions);
+	rknpu_trace_step(OP_STEP_END, pos);
+}
+
+#ifdef CONFIG_LLM_DECODE_EXPERIMENTS
+bool llm_verify_batch(const uint32_t *tokens, uint32_t count, uint32_t *predictions)
+{
+	if ((!g_llm.verify_logits && !rknpu_runtime_has_lmhead_argmax()) ||
+	    g_llm.w4_enabled || !tokens || !predictions ||
+	    count < 2 || count > PREFILL_BATCH || count > g_llm.max_seq - g_llm.kv_pos) {
+		return false;
+	}
+	prefill_batch(tokens, count, g_llm.kv_pos, true, predictions);
+	if (rknpu_runtime_dense_error() != 0) {
+		return false;
+	}
+	return true;
+}
+#endif
+
+struct batch_slots_attn_ctx {
+	const struct layer_weights *w;
+	uint32_t layer;
+	uint32_t n_slots;
+	const uint32_t *kv_bases;
+	const uint32_t *rel_pos;
+	uint64_t layer_kv_elems;
+	float att_scale;
+	bool use_fp16_kv;
+	int err;
+};
+
+static void batch_slots_qkv_attn_work(void *arg, uint32_t tid, uint32_t nt)
+{
+	struct batch_slots_attn_ctx *ctx = arg;
+	uint32_t n_kv = g_llm.n_kv_heads;
+	uint32_t g0 = (uint32_t)((uint64_t)n_kv * tid / nt);
+	uint32_t g1 = (uint32_t)((uint64_t)n_kv * (tid + 1U) / nt);
+
+	if (g0 >= g1) {
+		return;
+	}
+
+	uint32_t hd = g_llm.head_dim;
+	uint32_t q_dim = g_llm.q_dim;
+	uint32_t kv_dim = g_llm.kv_dim;
+	uint32_t qkv_dim = q_dim + 2U * kv_dim;
+	uint32_t ratio = g_llm.n_heads / n_kv;
+	uint64_t kv_head_stride = (uint64_t)g_llm.max_seq * hd;
+
+	for (uint32_t b = 0U; b < ctx->n_slots; ++b) {
+		const float *cs = g_llm.prefill_rope + (size_t)b * hd;
+		float *q_vec = g_llm.prefill_qkv + (size_t)b * qkv_dim;
+		float *o_vec = g_llm.prefill_att_buf + (size_t)b * q_dim;
+
+		prepare_qkv_groups_ex(ctx->w, ctx->layer_kv_elems,
+				      ctx->kv_bases[b] + ctx->rel_pos[b],
+				      cs, cs + hd / 2U, q_vec, g0, g1, !ctx->use_fp16_kv);
+#ifdef CONFIG_LLM_RKNPU
+		if (ctx->use_fp16_kv) {
+			int rc = rknpu_runtime_attn_kv_append_decode_heads_range(
+				ctx->layer, ctx->kv_bases[b], ctx->rel_pos[b],
+				g0, g1, q_vec, q_vec + q_dim, q_vec + q_dim + kv_dim, o_vec);
+			if (rc != 0) {
+				ctx->err = rc;
+			}
+			continue;
+		}
+#endif
+		for (uint32_t h = g0 * ratio; h < g1 * ratio; ++h) {
+			uint64_t kv_off = ctx->layer_kv_elems +
+					  (uint64_t)(h / ratio) * kv_head_stride +
+					  (uint64_t)ctx->kv_bases[b] * hd;
+			attn_head(q_vec + (size_t)h * hd, kv_off, ctx->rel_pos[b],
+				  ctx->att_scale,
+				  g_llm.buf_att_scr + (size_t)h * g_llm.max_seq,
+				  o_vec + (size_t)h * hd);
+		}
+	}
+}
+
+int llm_forward_batch_slots(const uint32_t *tokens, const uint32_t *kv_bases,
+			    const uint32_t *rel_pos, uint32_t n_slots,
+			    uint32_t *next_tokens_out)
+{
+	if (!g_llm.ready || !g_llm.prefill_x || !tokens || !kv_bases || !rel_pos ||
+	    !next_tokens_out || n_slots == 0U || n_slots > PREFILL_BATCH) {
+		return -EINVAL;
+	}
+	for (uint32_t b = 0U; b < n_slots; ++b) {
+		if (kv_bases[b] >= g_llm.max_seq || rel_pos[b] >= g_llm.max_seq - kv_bases[b]) {
+			return -EINVAL;
+		}
+	}
+
+	uint32_t dim = g_llm.dim;
+	uint32_t hdim = g_llm.hidden_dim;
+	uint32_t q_dim = g_llm.q_dim;
+	uint32_t kv_dim = g_llm.kv_dim;
+	uint32_t qkv_dim = q_dim + 2U * kv_dim;
+	uint32_t hd = g_llm.head_dim;
+	float *xs = g_llm.prefill_x;
+	float *norm_buf = g_llm.prefill_norm_buf;
+	float *att_buf = g_llm.prefill_att_buf;
+	float *tmp = g_llm.prefill_tmp;
+	float att_scale = 1.0f / sqrtf((float)hd);
+#ifdef CONFIG_LLM_RKNPU
+	bool use_fp16_kv = rknpu_runtime_attn_enabled();
+	bool dense_f32 = rknpu_runtime_dense_wants_f32();
+#else
+	bool use_fp16_kv = false;
+	bool dense_f32 = false;
+#endif
+
+	for (uint32_t b = 0U; b < n_slots; ++b) {
+		float *cs = g_llm.prefill_rope + (size_t)b * hd;
+		embed_token(tokens[b], xs + (size_t)b * dim);
+		compute_rope_cs(cs, cs + hd / 2U, g_llm.buf_inv_freq, hd / 2U, rel_pos[b]);
+	}
+
+	for (uint32_t l = 0U; l < g_llm.n_layers; ++l) {
+		struct layer_weights w = get_layer_weights(l);
+		struct prefill_norm norm = {
+			.weights = w.in_norm,
+			.count = n_slots,
+			.first = 0U,
+			.residual = (l != 0U),
+		};
+
+		rknpu_trace_layer(l);
+		tp_run_parallel(prefill_norm_work, &norm);
+
+#ifdef CONFIG_LLM_RKNPU
+		if (dense_f32) {
+			rknpu_runtime_linear_f32(w.qkv, norm_buf, dim, g_llm.prefill_qkv,
+						 n_slots, dim, qkv_dim, qkv_dim, false);
+			if (rknpu_runtime_dense_error() != 0) {
+				return rknpu_runtime_dense_error();
+			}
+		} else
+#endif
+		{
+			tp_matmul_q8_0_batch(w.qkv, norm_buf, dim, g_llm.prefill_qkv,
+					     qkv_dim, qkv_dim, dim, n_slots);
+		}
+
+		struct batch_slots_attn_ctx bctx = {
+			.w = &w,
+			.layer = l,
+			.n_slots = n_slots,
+			.kv_bases = kv_bases,
+			.rel_pos = rel_pos,
+			.layer_kv_elems = (uint64_t)l * g_llm.max_seq * kv_dim,
+			.att_scale = att_scale,
+			.use_fp16_kv = use_fp16_kv,
+			.err = 0,
+		};
+
+		tp_run_parallel(batch_slots_qkv_attn_work, &bctx);
+		if (bctx.err != 0) {
+			return bctx.err;
+		}
+#ifdef CONFIG_LLM_RKNPU
+		if (use_fp16_kv) {
+			for (uint32_t b = 0U; b < n_slots; ++b) {
+				rknpu_runtime_attn_kv_commit(l, kv_bases[b] + rel_pos[b],
+							     kv_bases[b] + rel_pos[b] + 1U);
+			}
+		}
+		if (dense_f32) {
+			rknpu_runtime_linear_f32(w.o, att_buf, q_dim, tmp,
+						 n_slots, q_dim, dim, dim, false);
+			if (rknpu_runtime_dense_error() != 0) {
+				return rknpu_runtime_dense_error();
+			}
+		} else
+#endif
+		{
+			tp_matmul_q8_0_batch(w.o, att_buf, q_dim, tmp, dim, dim, q_dim, n_slots);
+		}
+
+		norm.weights = w.post_norm;
+		norm.residual = true;
+		tp_run_parallel(prefill_norm_work, &norm);
+
+#ifdef CONFIG_LLM_RKNPU
+		if (rknpu_runtime_dense_has_ffn_layer_m(l, n_slots)) {
+			rknpu_runtime_ffn(w.gate_up, w.down, norm_buf, dim, tmp, dim,
+					  n_slots, dim, hdim, false);
+			if (rknpu_runtime_dense_error() != 0) {
+				return rknpu_runtime_dense_error();
+			}
+		} else if (dense_f32) {
+			struct prefill_stage st = { .first = 0U, .count = n_slots };
+
+			rknpu_runtime_linear_f32(w.gate_up, norm_buf, dim, g_llm.prefill_gate,
+						 n_slots, dim, 2U * hdim, 2U * hdim, false);
+			if (rknpu_runtime_dense_error() != 0) {
+				return rknpu_runtime_dense_error();
+			}
+			tp_run_parallel(prefill_silu_work, &st);
+			rknpu_runtime_linear_f32(w.down, g_llm.prefill_silu_buf, hdim, tmp,
+						 n_slots, hdim, dim, dim, false);
+			if (rknpu_runtime_dense_error() != 0) {
+				return rknpu_runtime_dense_error();
+			}
+		} else
+#endif
+		{
+			struct prefill_stage st = { .first = 0U, .count = n_slots };
+
+			tp_matmul_q8_0_batch(w.gate_up, norm_buf, dim, g_llm.prefill_gate,
+					     2ULL * hdim, 2ULL * hdim, dim, n_slots);
+			tp_run_parallel(prefill_silu_work, &st);
+			tp_matmul_q8_0_batch(w.down, g_llm.prefill_silu_buf, hdim, tmp,
+					     dim, dim, hdim, n_slots);
+		}
+	}
+
+	rknpu_trace_layer(g_llm.n_layers);
+	for (uint32_t b = 0U; b < n_slots; ++b) {
+		float *row = xs + (size_t)b * dim;
+		rmsnorm_add_arm64(row, row, g_llm.final_norm_ptr, dim,
+				  tmp + (size_t)b * dim, g_llm.rms_eps);
+	}
+
+#ifdef CONFIG_LLM_RKNPU
+	if (rknpu_runtime_has_lmhead_argmax()) {
+		int rc = rknpu_runtime_lmhead_argmax(xs, n_slots, dim, next_tokens_out);
+
+		if (rc != 0) {
+			return rc;
+		}
+		return 0;
+	}
+#endif
+	for (uint32_t b = 0U; b < n_slots; ++b) {
+		tp_matmul_q8_0(g_llm.emb_ptr, xs + (size_t)b * dim, g_llm.buf_logits,
+			       g_llm.vocab_size, dim);
+		next_tokens_out[b] = llm_sample_greedy(g_llm.buf_logits, g_llm.vocab_size);
+	}
+	return 0;
 }
 
 void llm_prefill(const uint32_t *tokens, uint32_t count)
@@ -982,7 +1762,7 @@ void llm_prefill(const uint32_t *tokens, uint32_t count)
 			llm_forward(*tokens, g_llm.kv_pos, last);
 		} else {
 			unsigned int key = IS_ENABLED(CONFIG_LLM_HVF) ? arch_irq_lock() : 0;
-			prefill_batch(tokens, batch, g_llm.kv_pos, last);
+			prefill_batch(tokens, batch, g_llm.kv_pos, last, NULL);
 			if (IS_ENABLED(CONFIG_LLM_HVF)) {
 				arch_irq_unlock(key);
 			}
