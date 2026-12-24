@@ -177,6 +177,24 @@ int rknpu_trace_cmd(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "trace off");
 		return 0;
 	}
+	if (argc == 1 && !strcmp(argv[0], "status")) {
+		uint64_t buffered = written - oldest;
+
+		shell_print(sh, "enabled=%u buffered=%llu/%u written=%llu overwritten=%llu",
+			    g_rknpu_trace_en ? 1U : 0U,
+			    (unsigned long long)buffered, CAPACITY,
+			    (unsigned long long)written,
+			    (unsigned long long)oldest);
+		return 0;
+	}
+	if (argc == 1 && !strcmp(argv[0], "clear")) {
+		k_spinlock_key_t key = k_spin_lock(&trace_lock);
+
+		written = 0;
+		k_spin_unlock(&trace_lock, key);
+		shell_print(sh, "trace cleared");
+		return 0;
+	}
 	if (argc == 1 && !strcmp(argv[0], "summary")) {
 		summary(sh, oldest);
 		return 0;
@@ -203,6 +221,6 @@ int rknpu_trace_cmd(const struct shell *sh, size_t argc, char **argv)
 		}
 		return 0;
 	}
-	shell_error(sh, "Usage: llm npu trace on|off|summary|dump [max_events]");
+	shell_error(sh, "Usage: zllm npu trace on|off|status|clear|summary|dump [max_events]");
 	return -EINVAL;
 }

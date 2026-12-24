@@ -189,7 +189,7 @@ def summarize(block):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Compare llm profile rounds. Exit 1 for mismatches or device errors, "
+        description="Compare zllm profile rounds. Exit 1 for mismatches or device errors, "
                     "2 for incomplete logs. A dash means unavailable."
     )
     parser.add_argument("logs", nargs="+", type=Path)
