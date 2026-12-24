@@ -23,6 +23,11 @@ target_compile_options(app PRIVATE -O3)
 
 target_sources_ifdef(CONFIG_LLM_SME_PREFILL app PRIVATE src/sme_arm64.S)
 target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/rk3588.c)
+target_sources_ifdef(CONFIG_LLM_RKNPU app PRIVATE
+  src/rknpu_device.c
+  src/rknpu_matmul.c
+  src/rknpu_trace.c
+)
 
 if(CONFIG_LLM_HVF)
   # macOS HVF traps writes to CNTFRQ_EL0.
