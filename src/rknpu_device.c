@@ -22,6 +22,7 @@
 #endif
 
 #include "rknpu_device.h"
+#include "rknpu_dpu_dequant.h"
 #include "rknpu_trace.h"
 
 BUILD_ASSERT(IS_ENABLED(CONFIG_CACHE_MANAGEMENT) && IS_ENABLED(CONFIG_DCACHE),
@@ -674,7 +675,7 @@ static void soft_reset_core(uint32_t core)
 	wr_masked(cru, CRU_SOFTRST_CON(reg_idx), mask, 0U);
 	barrier_dsync_fence_full();
 	k_busy_wait(10);
-	/* Reset per-core hardware state on bring-up. */
+	rknpu_dpu_invalidate_silu_lut_core(core);
 }
 
 static int reset_and_bypass_core(uint32_t core)
