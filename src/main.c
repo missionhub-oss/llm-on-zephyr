@@ -732,7 +732,7 @@ static int cmd_chat_b64(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2 || !argv[1][0]) {
-		printf("Usage: llm chat_b64 <base64_utf8>\n");
+		printf("Usage: zllm chat_b64 <base64_utf8>\n");
 		return -EINVAL;
 	}
 	size_t dec_len = 0U;
@@ -751,7 +751,7 @@ static int cmd_bench_b64(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 3 || !argv[2][0]) {
-		printf("Usage: llm bench_b64 <max_tok> <base64_utf8>\n");
+		printf("Usage: zllm bench_b64 <max_tok> <base64_utf8>\n");
 		return -EINVAL;
 	}
 	int err = 0;
@@ -777,7 +777,7 @@ static int cmd_buf(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2) {
-		printf("Usage: llm buf clear | append <b64> | chat | bench <max_tok>\n");
+		printf("Usage: zllm buf clear | append <b64> | chat | bench <max_tok>\n");
 		return -EINVAL;
 	}
 	if (!strcmp(argv[1], "clear")) {
@@ -788,7 +788,7 @@ static int cmd_buf(const struct shell *sh, size_t argc, char **argv)
 	}
 	if (!strcmp(argv[1], "append")) {
 		if (argc < 3 || !argv[2][0]) {
-			printf("Usage: llm buf append <base64_chunk>\n");
+			printf("Usage: zllm buf append <base64_chunk>\n");
 			return -EINVAL;
 		}
 		size_t dec_len = 0U;
@@ -831,7 +831,7 @@ static int cmd_buf(const struct shell *sh, size_t argc, char **argv)
 		return run_generation_ex(g_prompt_buf, max_tok, false, false,
 					 true, false, true, true, true);
 	}
-	printf("Usage: llm buf clear | append <b64> | chat | bench <max_tok>\n");
+	printf("Usage: zllm buf clear | append <b64> | chat | bench <max_tok>\n");
 	return -EINVAL;
 }
 
@@ -848,7 +848,7 @@ static int cmd_session(const struct shell *sh, size_t argc, char **argv)
 	}
 	if (!strcmp(argv[1], "attach")) {
 		if (argc < 3) {
-			printf("Usage: llm session attach <0|1|2>\n");
+			printf("Usage: zllm session attach <0|1|2>\n");
 			return -EINVAL;
 		}
 		int err = 0;
@@ -860,7 +860,7 @@ static int cmd_session(const struct shell *sh, size_t argc, char **argv)
 		}
 		return llm_sessions_attach((uint32_t)slot);
 	}
-	printf("Usage: llm session list | attach <0|1|2> | detach\n");
+	printf("Usage: zllm session list | attach <0|1|2> | detach\n");
 	return -EINVAL;
 }
 
@@ -871,7 +871,7 @@ static int cmd_mailbox(const struct shell *sh, size_t argc, char **argv)
 		llm_mailbox_read();
 		return 0;
 	}
-	printf("Usage: llm mailbox read\n");
+	printf("Usage: zllm mailbox read\n");
 	return -EINVAL;
 }
 
@@ -884,13 +884,13 @@ static int cmd_vm(const struct shell *sh, size_t argc, char **argv)
 	}
 	if (!strcmp(argv[1], "action")) {
 		if (argc < 4) {
-			printf("Usage: llm vm action <linux|zephyr> "
+			printf("Usage: zllm vm action <linux|zephyr> "
 			       "<restart|pause|resume|throttle|reset_dev|format_disk>\n");
 			return -EINVAL;
 		}
 		return llm_vm_action(argv[2], argv[3]);
 	}
-	printf("Usage: llm vm status | action <linux|zephyr> <action>\n");
+	printf("Usage: zllm vm status | action <linux|zephyr> <action>\n");
 	return -EINVAL;
 }
 
@@ -900,7 +900,7 @@ static int cmd_fault(const struct shell *sh, size_t argc, char **argv)
 	if (argc >= 4 && !strcmp(argv[1], "inject")) {
 		return llm_fault_inject(argv[2], argv[3]);
 	}
-	printf("Usage: llm fault inject <linux|zephyr> <oom|lockup|pcie|irq_storm|deadlock|clear>\n");
+	printf("Usage: zllm fault inject <linux|zephyr> <oom|lockup|pcie|irq_storm|deadlock|clear>\n");
 	return -EINVAL;
 }
 
@@ -915,14 +915,14 @@ static int cmd_coord(const struct shell *sh, size_t argc, char **argv)
 			unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 			if (err || v == 0UL || v > 256UL) {
-				printf("Usage: llm coord bench [1..256]\n");
+				printf("Usage: zllm coord bench [1..256]\n");
 				return -EINVAL;
 			}
 			steps = (uint32_t)v;
 		}
 		return llm_coord_bench(steps);
 	}
-	printf("Usage: llm coord bench [steps]\n");
+	printf("Usage: zllm coord bench [steps]\n");
 	return -EINVAL;
 }
 
@@ -959,12 +959,12 @@ static int cmd_prompt(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2 || argv[1][0] == '\0') {
-		printf("Usage: llm prompt \"<text>\"\n");
+		printf("Usage: zllm prompt \"<text>\"\n");
 		return -EINVAL;
 	}
 	const char *text = extract_prompt_arg(argv[1]);
 	if (text[0] == '\0') {
-		printf("Usage: llm prompt \"<text>\"\n");
+		printf("Usage: zllm prompt \"<text>\"\n");
 		return -EINVAL;
 	}
 	return run_generation(text, g_max_gen, false, g_think_mode, true, false, true);
@@ -974,12 +974,12 @@ static int cmd_chat(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2 || argv[1][0] == '\0') {
-		printf("Usage: llm chat \"<text>\"\n");
+		printf("Usage: zllm chat \"<text>\"\n");
 		return -EINVAL;
 	}
 	const char *text = extract_prompt_arg(argv[1]);
 	if (text[0] == '\0') {
-		printf("Usage: llm chat \"<text>\"\n");
+		printf("Usage: zllm chat \"<text>\"\n");
 		return -EINVAL;
 	}
 	return run_generation(text, g_max_gen, false, g_think_mode, false, false, true);
@@ -1039,7 +1039,7 @@ static int cmd_profile(const struct shell *sh, size_t argc, char **argv)
 	unsigned long runs = argc == 2 ? shell_strtoul(argv[1], 10, &err) : 3;
 
 	if (err || runs < 1 || runs > 20) {
-		shell_error(sh, "Usage: llm profile [1..20]");
+		shell_error(sh, "Usage: zllm profile [1..20]");
 		return -EINVAL;
 	}
 	const char *decode = "CPU Q8";
@@ -1080,7 +1080,7 @@ static int cmd_pp512(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[1], 10, &err);
 
 		if (err || v == 0UL || v > MAX_PROMPT_TOKENS) {
-			shell_error(sh, "Usage: llm pp512 [1..%u]", MAX_PROMPT_TOKENS);
+			shell_error(sh, "Usage: zllm pp512 [1..%u]", MAX_PROMPT_TOKENS);
 			return -EINVAL;
 		}
 		n_prompt = (uint32_t)v;
@@ -1150,7 +1150,7 @@ static int cmd_npu_clock(const struct shell *sh, size_t argc, char **argv)
 
 	if (!strcmp(argv[2], "scmi")) {
 		if (argc < 4) {
-			shell_error(sh, "Usage: llm npu clock [mhz|scmi <mhz>]");
+			shell_error(sh, "Usage: zllm npu clock [mhz|scmi <mhz>]");
 			return -EINVAL;
 		}
 		prefer_scmi = true;
@@ -1218,7 +1218,7 @@ static int cmd_npu_cores(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(arg, 0, &err);
 
 		if (err || v == 0UL || v > RKNPU_CORE_MASK_ALL) {
-			shell_error(sh, "Usage: llm npu cores [1|2|3|0x1|0x2|0x4|0x3|0x7]");
+			shell_error(sh, "Usage: zllm npu cores [1|2|3|0x1|0x2|0x4|0x3|0x7]");
 			return -EINVAL;
 		}
 		mask = (uint32_t)v;
@@ -1245,7 +1245,7 @@ static int cmd_npu_poll(const struct shell *sh, size_t argc, char **argv)
 	unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 	if (err || v > 1UL) {
-		shell_error(sh, "Usage: llm npu poll [0|1]");
+		shell_error(sh, "Usage: zllm npu poll [0|1]");
 		return -EINVAL;
 	}
 	rknpu_runtime_set_poll(v != 0UL);
@@ -1267,7 +1267,7 @@ static int cmd_npu_attn(const struct shell *sh, size_t argc, char **argv)
 	unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 	if (err || v > 1UL) {
-		shell_error(sh, "Usage: llm npu attn [0|1]");
+		shell_error(sh, "Usage: zllm npu attn [0|1]");
 		return -EINVAL;
 	}
 	rknpu_runtime_set_attn(v != 0UL);
@@ -1294,7 +1294,7 @@ static int cmd_npu_vm2_sim(const struct shell *sh, size_t argc, char **argv)
 	unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 	if (err || v > 1UL) {
-		shell_error(sh, "Usage: llm npu vm2_sim [0|1]");
+		shell_error(sh, "Usage: zllm npu vm2_sim [0|1]");
 		return -EINVAL;
 	}
 
@@ -1327,7 +1327,7 @@ static int cmd_npu_dpu(const struct shell *sh, size_t argc, char **argv)
 		} else if (!strcmp(argv[2], "off")) {
 			rknpu_dpu_set_policy(RKNPU_DPU_POLICY_OFF);
 		} else {
-			shell_error(sh, "Usage: llm npu dpu [auto|on|off]");
+			shell_error(sh, "Usage: zllm npu dpu [auto|on|off]");
 			return -EINVAL;
 		}
 	}
@@ -1399,7 +1399,7 @@ static int cmd_npu_verify(const struct shell *sh)
 		return -ENODEV;
 	}
 	if (!rknpu_runtime_dense()) {
-		shell_error(sh, "Enable dense NPU mode first (e.g. llm npu dense w4a8-mix)");
+		shell_error(sh, "Enable dense NPU mode first (e.g. zllm npu dense w4a8-mix)");
 		return -EINVAL;
 	}
 
@@ -1622,7 +1622,7 @@ static int cmd_npu(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 		if (err || v > 1UL) {
-			shell_error(sh, "Usage: llm npu spec [0|1]");
+			shell_error(sh, "Usage: zllm npu spec [0|1]");
 			return -EINVAL;
 		}
 		g_llm.spec_enabled = (v != 0UL);
@@ -1637,13 +1637,13 @@ static int cmd_npu(const struct shell *sh, size_t argc, char **argv)
 	bool enable = dense || all || !strcmp(argv[1], "on");
 
 	if (!enable) {
-		shell_error(sh, "Usage: llm npu [dense [w4a8-mix|w4a8|w4a8-cert|w4a8-hq|w8a8|q8]"
+		shell_error(sh, "Usage: zllm npu [dense [w4a8-mix|w4a8|w4a8-cert|w4a8-hq|w8a8|q8]"
 			    "|dpu [auto|on|off]|attn [0|1]|vm2_sim [0|1]|trace|clock|cores|poll|test|verify|spec|on|all|q8|off|stats|reset]");
 		return -EINVAL;
 	}
 #ifdef CONFIG_LLM_DECODE_EXPERIMENTS
 	if (enable && (g_llm.w4_enabled || g_llm.exact_enabled)) {
-		shell_error(sh, "Select llm decode q8 first");
+		shell_error(sh, "Select zllm decode q8 first");
 		return -EINVAL;
 	}
 #endif
@@ -1774,7 +1774,7 @@ static int cmd_measure(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[1], 10, &err);
 
 		if (err || v == 0UL || v > MAX_PROMPT_TOKENS) {
-			shell_error(sh, "Usage: llm measure [pp 1..%u] [tg 0..%u]",
+			shell_error(sh, "Usage: zllm measure [pp 1..%u] [tg 0..%u]",
 				    MAX_PROMPT_TOKENS, MAX_GEN_TOKENS);
 			return -EINVAL;
 		}
@@ -1786,7 +1786,7 @@ static int cmd_measure(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 		if (err || v > MAX_GEN_TOKENS) {
-			shell_error(sh, "Usage: llm measure [pp 1..%u] [tg 0..%u]",
+			shell_error(sh, "Usage: zllm measure [pp 1..%u] [tg 0..%u]",
 				    MAX_PROMPT_TOKENS, MAX_GEN_TOKENS);
 			return -EINVAL;
 		}
@@ -1870,7 +1870,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_llm,
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(llm, &sub_llm, "Qwen3-0.6B ARM64 inference commands", NULL);
+SHELL_CMD_REGISTER(zllm, &sub_llm, "Qwen3-0.6B ARM64 inference commands", NULL);
 
 static void print_zephyr_logo(void)
 {
@@ -1954,7 +1954,7 @@ static int run_app(const struct shell *sh, size_t argc, char **argv)
 		sys_poweroff();
 	}
 
-	printf("commands: llm start | llm chat \"<text>\" | llm clear\n\n");
+	printf("commands: zllm start | zllm chat \"<text>\" | zllm clear\n\n");
 	return 0;
 }
 

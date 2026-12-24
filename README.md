@@ -1,9 +1,9 @@
 <div align="center">
 
-<h1>llm-on-zephyr</h1>
+<h1>zllm</h1>
 
-<p><strong>LLM on Zephyr</strong><br/>
-Qwen3-0.6B (Q8_0) on ARM64 SMP with hand-tuned <code>NEON SDOT</code> &amp; <code>SME2 SMOPA</code> kernels</p>
+<p><strong>A lightweight, high-performance LLM inference engine for Zephyr RTOS.</strong><br/>
+Qwen3-0.6B (Q8_0) on ARM64 SMP with hand-tuned <code>NEON SDOT</code>, <code>SME2 SMOPA</code> &amp; RK3588 <code>RKNPU2</code> kernels</p>
 
 <p>
   <img src="https://img.shields.io/badge/Zephyr_RTOS-v4.5.0--rc2-7829D2?style=flat-square&logo=zephyr&logoColor=white" alt="Zephyr RTOS" />
@@ -15,7 +15,6 @@ Qwen3-0.6B (Q8_0) on ARM64 SMP with hand-tuned <code>NEON SDOT</code> &amp; <cod
 
 <p>
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#architecture">Architecture</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#references">References</a>
 </p>
@@ -61,20 +60,6 @@ Decode leads by **+23.6% (1.24x)** on 5-run alternated median (+29% under quiet 
 | `Explain RTOS in 2 concise Chinese sentences.` | **218.6 t/s** | 141.5 t/s | **1.54x** |
 | **4-Turn Average Decode** | **226.2 t/s** | **146.1 t/s** | **1.55x (+54.8%)** |
 
-## Architecture
-
-```mermaid
-flowchart LR
-    S[Zephyr Shell · Polling UART] --> M[main.c]
-    M --> BPE[tokenizer.c · Byte BPE]
-    M --> T[transformer.c · Qwen3-0.6B]
-    T --> TP[tp_zephyr.c · 1:1 Pinned COOP SMP + EL1 IRQ Shield]
-    TP --> N[kernels_arm64.S · Packed NEON SDOT]
-    TP --> SM[sme_arm64.S · Hybrid SME2 SMOPA]
-    N --> MEM[2 MiB Block MMU · Weights & KV Arena]
-    SM --> MEM
-```
-
 ## Quick Start
 
 For physical RK3588 hardware, see the [ATK-DLRK3588 board guide](docs/atk-dlrk3588.md).
@@ -85,36 +70,36 @@ Q8 output refinement, prompt lookup and optional W4A8 decoding.
 
 ```bash
 # 1. Initialize workspace with west
-west init -m https://github.com/zevorn/llm-on-zephyr --mr main zephyr-llm-ws
-cd zephyr-llm-ws && west update
+west init -m https://github.com/missionhub-oss/zllm --mr main zllm-ws
+cd zllm-ws && west update
 
 # 2. Export Qwen3-0.6B .asmbin v2 to models/qwen3-0.6b-q8_0.asmbin
 #    (via alesha-pro/llm.asm scripts/export_weights.py --scale-dtype fp16)
 
 # 3. Build 4-core interactive Shell ELF
-west build -s llm-on-zephyr -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-4t -- \
+west build -s zllm -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-4t -- \
   -DCONFIG_MP_MAX_NUM_CPUS=4 -DCONFIG_LLM_AUTO_BENCH=n
 
 # 4. Run on macOS QEMU ARM64 HVF
-./llm-on-zephyr/scripts/run_hvf.sh build-4t/zephyr/zephyr.elf 4 models/qwen3-0.6b-q8_0.asmbin
+./zllm/scripts/run_hvf.sh build-4t/zephyr/zephyr.elf 4 models/qwen3-0.6b-q8_0.asmbin
 ```
 
 Inside Zephyr Shell:
 
 ```text
-llm-zephyr:~$ llm start
-llm-zephyr:~$ llm chat "Explain how a CPU cache works in 3 concise sentences."
-llm-zephyr:~$ llm clear
+uart:~$ zllm start
+uart:~$ zllm chat "Explain how a CPU cache works in 3 concise sentences."
+uart:~$ zllm clear
 ```
 
 <details>
 <summary>Shell Commands and Auto-Bench Build</summary>
 
-- Commands: `llm start [threads]`, `llm chat "<text>"`, `llm prompt "<text>"`, `llm clear`, `llm think [0|1]`, `llm threads [n]`, `llm info`, `llm bench [tokens]`, `llm sweep`.
+- Commands: `zllm start [threads]`, `zllm chat "<text>"`, `zllm prompt "<text>"`, `zllm clear`, `zllm think [0|1]`, `zllm threads [n]`, `zllm info`, `zllm bench [tokens]`, `zllm sweep`.
 - Auto-bench ELF (`pp34`/`tg64` sweep, per-stage cycle profiler, parity check):
 
 ```bash
-west build -s llm-on-zephyr -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-4t-bench -- \
+west build -s zllm -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-4t-bench -- \
   -DCONFIG_MP_MAX_NUM_CPUS=4 -DCONFIG_LLM_AUTO_BENCH=y
 ```
 
