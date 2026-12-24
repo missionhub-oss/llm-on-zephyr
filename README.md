@@ -78,6 +78,10 @@ flowchart LR
 ## Quick Start
 
 For physical RK3588 hardware, see the [ATK-DLRK3588 board guide](docs/atk-dlrk3588.md).
+For the Radxa ROCK 5B+ and optional NPU linear projections in prefill and decode, see the
+[Zephyr RKNPU2 backend](docs/rknpu2.md).
+See [single-stream decoding on ROCK 5B+](docs/rk3588-decode.md) for
+Q8 output refinement, prompt lookup and optional W4A8 decoding.
 
 ```bash
 # 1. Initialize workspace with west

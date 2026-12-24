@@ -1,6 +1,6 @@
 # ATK-DLRK3588 上的 Zephyr Qwen3 推理
 
-验证平台为正点原子 ATK-DLRK3588（8 GiB LPDDR4X），厂商 U-Boot 为 `2017.09-g0a4dd03`。调试串口使用 UART2，配置 **1500000 波特率、8N1、无流控**。推理使用 ARM64 NEON CPU，RKNPU 加速不在支持范围内。
+验证平台为正点原子 ATK-DLRK3588（8 GiB LPDDR4X），厂商 U-Boot 为 `2017.09-g0a4dd03`。调试串口使用 UART2，配置 **1500000 波特率、8N1、无流控**。本文的推理数据来自 ARM64 NEON CPU。RK3588 的可选 NPU 配置见 [RKNPU2 使用指南](rknpu2.md)。
 
 测试环境为 Zephyr `v4.5.0-rc2`（`c136c73d7be3`）和 Zephyr SDK 1.0.1，应用基线为 `058b9539`。[MFCP #406](https://github.com/missionhub-oss/mfcp/issues/406)
 
