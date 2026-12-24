@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   src/tp_zephyr.c
   src/tokenizer.c
   src/transformer.c
+  src/llm_sessions.c
   src/main.c
 )
 
