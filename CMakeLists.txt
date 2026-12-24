@@ -27,13 +27,19 @@ target_sources_ifdef(CONFIG_LLM_RKNPU app PRIVATE
   src/rknpu_dcomp.c
   src/rknpu_device.c
   src/rknpu_dpu_dequant.c
+  src/rknpu_int8.c
   src/rknpu_matmul.c
   src/rknpu_trace.c
+  src/rknpu_w4a8.c
 )
 if(CONFIG_LLM_RKNPU)
   set_source_files_properties(src/rknpu_dcomp.c PROPERTIES
     COMPILE_OPTIONS "-march=armv8.2-a+fp16+dotprod")
   set_source_files_properties(src/rknpu_dpu_dequant.c PROPERTIES
+    COMPILE_OPTIONS "-march=armv8.2-a+fp16+dotprod")
+  set_source_files_properties(src/rknpu_w4a8.c PROPERTIES
+    COMPILE_OPTIONS "-march=armv8.2-a+fp16+dotprod")
+  set_source_files_properties(src/rknpu_int8.c PROPERTIES
     COMPILE_OPTIONS "-march=armv8.2-a+fp16+dotprod")
 endif()
 
