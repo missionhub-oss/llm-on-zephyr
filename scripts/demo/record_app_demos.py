@@ -230,10 +230,15 @@ def draw_braille(draw, code, x, y, cw, ch_h, col):
 
 
 def render_screen(screen, title, font, title_font, cw=10, ch_h=19, pad_x=18, pad_y=14,
-                  highlight_tokens=False):
+                  highlight_tokens=False, target_size=None):
     chrome_h = 34
-    w = screen.cols * cw + pad_x * 2
-    h = chrome_h + screen.rows * ch_h + pad_y * 2
+    if target_size is not None:
+        w, h = target_size
+        pad_x = max(8, (w - screen.cols * cw) // 2)
+        pad_y = max(8, (h - chrome_h - screen.rows * ch_h) // 2)
+    else:
+        w = screen.cols * cw + pad_x * 2
+        h = chrome_h + screen.rows * ch_h + pad_y * 2
     img = Image.new("RGB", (w, h), BG_OUTER)
     draw = ImageDraw.Draw(img)
 
@@ -392,66 +397,78 @@ def strip_prompt_echo(raw, cmd):
     return "\n".join(out)
 
 
+TARGET_SIZE = (856, 556)
+
+
 def animate_typed_command(screen, cmd, frames, delays, title, font, title_font, cw, ch_h):
     screen.feed("\x1b[36mzllm:~$\x1b[0m ")
-    frames.append(render_screen(screen, title, font, title_font, cw, ch_h, highlight_tokens=True))
+    frames.append(render_screen(screen, title, font, title_font, cw, ch_h,
+                                highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(240)
     step = 2 if len(cmd) > 16 else 1
     for i in range(0, len(cmd), step):
         screen.feed(cmd[i:i + step])
-        frames.append(render_screen(screen, title, font, title_font, cw, ch_h, highlight_tokens=True))
+        frames.append(render_screen(screen, title, font, title_font, cw, ch_h,
+                                    highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(50)
     screen.feed("\r\n")
-    frames.append(render_screen(screen, title, font, title_font, cw, ch_h, highlight_tokens=True))
+    frames.append(render_screen(screen, title, font, title_font, cw, ch_h,
+                                highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(160)
 
 
 def record_surgeon_demo(session, font, title_font):
-    screen = TerminalScreen(cols=112, rows=13)
+    screen = TerminalScreen(cols=88, rows=21)
     title = "Kernel Surgeon"
     frames, delays = [], []
     for cmd in ("guard surgeon udf", "guard surgeon div0", "guard surgeon spinlock"):
-        animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 21)
+        animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 23)
         raw = session.run_cmd(cmd)
         for line in strip_prompt_echo(raw, cmd).splitlines():
             if not line.strip():
                 continue
             screen.feed(line + "\r\n")
-            frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+            frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                        highlight_tokens=True, target_size=TARGET_SIZE))
             delays.append(160)
         screen.feed("\r\n")
-        frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+        frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                    highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(900)
     screen.feed("\x1b[36mzllm:~$\x1b[0m ")
-    frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+    frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(2200)
     save_gif(frames, delays, os.path.join(ASSETS, "demo-surgeon.gif"))
 
 
 def record_jev_demo(session, font, title_font):
-    screen = TerminalScreen(cols=104, rows=11)
+    screen = TerminalScreen(cols=88, rows=21)
     title = "JEV1 Guard"
     frames, delays = [], []
-    for cmd in ("guard jev demo", "guard jev bench", "guard jev status"):
-        animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 21)
+    for cmd in ("guard jev status", "guard jev demo", "guard jev bench", "guard jev status"):
+        animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 23)
         raw = session.run_cmd(cmd)
         for line in strip_prompt_echo(raw, cmd).splitlines():
             if not line.strip():
                 continue
             screen.feed(line + "\r\n")
-            frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+            frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                        highlight_tokens=True, target_size=TARGET_SIZE))
             delays.append(150)
         screen.feed("\r\n")
-        frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+        frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                    highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(800)
     screen.feed("\x1b[36mzllm:~$\x1b[0m ")
-    frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+    frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(2200)
     save_gif(frames, delays, os.path.join(ASSETS, "demo-jev.gif"))
 
 
 def record_games_demo(session, font, title_font):
-    # Full-bleed 64x16 half-block pixel canvas (edge-to-edge arcade viewport)
+    # Full-bleed 64x16 half-block pixel canvas matched to TARGET_SIZE (856x556)
     screen = TerminalScreen(cols=64, rows=16)
 
     for app_name, title, count, out_name in (
@@ -475,30 +492,30 @@ def record_games_demo(session, font, title_font):
                     screen.feed(ln.rstrip("\r"))
                     row_idx += 1
             frames.append(
-                render_screen(screen, title, font, title_font, cw=14, ch_h=28,
-                              pad_x=10, pad_y=10, highlight_tokens=False)
+                render_screen(screen, title, font, title_font, cw=13, ch_h=31,
+                              highlight_tokens=False, target_size=TARGET_SIZE)
             )
             delays.append(95)
         save_gif(frames, delays, os.path.join(ASSETS, out_name))
 
 
 def record_heal_demo(session, font, title_font):
-    screen = TerminalScreen(cols=96, rows=14)
+    screen = TerminalScreen(cols=88, rows=21)
     title = "Self-Healing Sandbox"
     frames, delays = [], []
     for cmd in ("app list", "app heal fault_div0", "app list"):
-        if cmd == "app heal fault_div0":
-            screen.reset()
-        animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 21)
+        animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 23)
         raw = session.run_cmd(cmd)
         for line in strip_prompt_echo(raw, cmd).splitlines():
             if line.strip():
                 screen.feed(line + "\r\n")
-        frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+        frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                    highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(950)
         screen.feed("\r\n")
     screen.feed("\x1b[36mzllm:~$\x1b[0m ")
-    frames.append(render_screen(screen, title, font, title_font, 9, 21, highlight_tokens=True))
+    frames.append(render_screen(screen, title, font, title_font, 9, 23,
+                                highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(2200)
     save_gif(frames, delays, os.path.join(ASSETS, "demo-heal.gif"))
 
@@ -531,7 +548,8 @@ def record_train_demo(session, font, title_font):
     for idx, ftxt in enumerate(selected):
         screen.reset()
         screen.feed(ftxt)
-        frames.append(render_screen(screen, title, font, title_font, 10, 19, highlight_tokens=False))
+        frames.append(render_screen(screen, title, font, title_font, 10, 19,
+                                    highlight_tokens=False, target_size=TARGET_SIZE))
         delays.append(160 if idx + 1 < len(selected) else 2400)
 
     save_gif(frames, delays, os.path.join(ASSETS, "demo-train.gif"))
