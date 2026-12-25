@@ -1,4 +1,4 @@
-#include <arm_neon.h>
+#include "cpu_ops.h"
 #include <zephyr/kernel.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -93,28 +93,17 @@ K_THREAD_STACK_ARRAY_DEFINE(g_worker_stacks, LLM_MAX_THREADS, TP_WORKER_STACK_SI
 
 static inline uint64_t lse_fetch_add_u64(uint64_t *ptr, uint64_t val)
 {
-	uint64_t prev;
-	__asm__ volatile(
-		".arch_extension lse\n"
-		"ldadd %[val], %[prev], [%[ptr]]\n"
-		: [prev] "=&r"(prev), "+m"(*ptr)
-		: [val] "r"(val), [ptr] "r"(ptr)
-		: "memory");
-	return prev;
+	return zllm_cpu_fetch_add_u64(ptr, val);
 }
 
 static inline void tp_signal_if_sleeping(void)
 {
-	__asm__ volatile("dsb ishst\nsev\n" ::: "memory");
+	zllm_cpu_signal_event();
 }
 
 static inline void tp_wait_backoff(uint32_t *spins)
 {
-	if (++(*spins) > TP_SPIN_LIMIT) {
-		__asm__ volatile("wfe" ::: "memory");
-	} else {
-		__asm__ volatile("" ::: "memory");
-	}
+	zllm_cpu_wait_backoff(spins, TP_SPIN_LIMIT);
 }
 
 static inline void wait_until_done(uint32_t tid, uint64_t gen)
@@ -160,12 +149,10 @@ static void sme_matmul_range(const uint8_t *packed, uint64_t r0, uint64_t r1)
 		/* Merge the two row pairs from each adjacent four-row SDOT tile. */
 		for (uint64_t r = 0; r < chunk; r += 8) {
 			float *out = g_job.out + r0 + r;
+
 			for (uint32_t t = 0; t < count; t++, out += ldo) {
-				float32x4_t even = vld1q_f32(pairs[r / 4][t]);
-				float32x4_t odd = vld1q_f32(pairs[r / 4 + 1][t]);
-				vst1q_f32(out, vcombine_f32(vget_low_f32(even), vget_low_f32(odd)));
-				vst1q_f32(out + 4,
-					  vcombine_f32(vget_high_f32(even), vget_high_f32(odd)));
+				zllm_cpu_interleave_pair_4x2(out, pairs[r / 4][t],
+							     pairs[r / 4 + 1][t]);
 			}
 		}
 	}
@@ -245,7 +232,7 @@ static bool prefetch_step(const uint8_t *W, uint64_t M, uint64_t K, uint32_t tid
 	}
 	const uint8_t *p = g_llm.packed_weights + (W - g_llm.model_base) + r0 * stride + *off;
 	for (uint32_t i = 0; i < TP_PREFETCH_LINES; i++) {
-		__asm__ volatile("prfm pldl2keep, [%0]" :: "r"(p + i * 128U));
+		zllm_cpu_prefetch_l2(p + i * 128U);
 	}
 	*off += TP_PREFETCH_LINES * 128U;
 	return true;

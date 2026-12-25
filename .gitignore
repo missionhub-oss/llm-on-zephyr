@@ -2,7 +2,7 @@ build/
 build-*/
 .cache/
 scratch/
-models/
+/models/
 upstream_ref/
 .DS_Store
 *.elf

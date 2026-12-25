@@ -1,19 +1,23 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ *
  * Hand-tuned AArch64 NEON + DotProd (SDOT) + FP16 (FCVTL) kernels
  * for Qwen3-0.6B .asmbin v2 (per-row split Q8_0 with FP16 block scales).
  */
+
+#include <zephyr/toolchain.h>
+#include <zephyr/linker/sections.h>
+
+_ASM_FILE_PROLOGUE
 	.arch armv8.2-a+dotprod+fp16
-	.text
 
 /* ----------------------------------------------------------------------------
  * void quantize_x_q8_0_arm64(const float *x, int8_t *xq, float *xs, uint64_t K)
  * x0 = x, x1 = xq, x2 = xs, x3 = K (multiple of 32)
  * Uses only caller-saved registers (v0-v7, v16-v31).
  * ---------------------------------------------------------------------------- */
-	.global quantize_x_q8_0_arm64
-	.type quantize_x_q8_0_arm64, %function
-	.p2align 4
-quantize_x_q8_0_arm64:
+GTEXT(quantize_x_q8_0_arm64)
+SECTION_FUNC(TEXT, quantize_x_q8_0_arm64)
 	lsr	x3, x3, #5			/* nb = K / 32 */
 	cbz	x3, .Lqx_done
 
@@ -109,10 +113,8 @@ quantize_x_q8_0_arm64:
  * void dequant_row_q8_0_arm64(const void *row_ptr, float *out, uint64_t K, uint32_t is_fp16)
  * x0 = row_ptr, x1 = out, x2 = K (multiple of 32), w3 = is_fp16
  * ---------------------------------------------------------------------------- */
-	.global dequant_row_q8_0_arm64
-	.type dequant_row_q8_0_arm64, %function
-	.p2align 4
-dequant_row_q8_0_arm64:
+GTEXT(dequant_row_q8_0_arm64)
+SECTION_FUNC(TEXT, dequant_row_q8_0_arm64)
 	add	x4, x0, x2			/* scales_ptr = row_ptr + K */
 	lsr	x5, x2, #5			/* nb = K / 32 */
 	cbz	x5, .Ldq_done
@@ -221,12 +223,12 @@ dequant_row_q8_0_arm64:
  * x0 = W, x1 = xq, x2 = xs, x3 = out, x4 = K (multiple of 128), x5 = r0, x6 = r1
  * 4-row unrolled SDOT + FCVTL kernel; uses only caller-saved SIMD regs (v0-v7, v16-v31).
  * ---------------------------------------------------------------------------- */
-	.global matmul_q8_0_v2_range_arm64
-	.type matmul_q8_0_v2_range_arm64, %function
-	.p2align 4
-matmul_q8_0_v2_range_arm64:
+GTEXT(matmul_q8_0_v2_range_arm64)
+SECTION_FUNC(TEXT, matmul_q8_0_v2_range_arm64)
 	cmp	x5, x6
 	b.hs	.Lmm2_early_ret
+	lsr	x8, x4, #7			/* n_quads = K / 128 */
+	cbz	x8, .Lmm2_early_ret
 
 	stp	x19, x20, [sp, #-48]!
 	stp	x21, x22, [sp, #16]
@@ -236,7 +238,7 @@ matmul_q8_0_v2_range_arm64:
 	madd	x20, x5, x7, x0			/* w_cur = W + r0 * row_stride */
 	add	x21, x3, x5, lsl #2		/* out_cur = out + r0 */
 	sub	x22, x6, x5			/* rows_left = r1 - r0 */
-	lsr	x23, x4, #7			/* n_quads = K / 128 */
+	mov	x23, x8				/* n_quads = K / 128 */
 	lsl	x24, x7, #2			/* stride4 = 4 * row_stride */
 
 	cmp	x22, #4
@@ -387,16 +389,15 @@ matmul_q8_0_v2_range_arm64:
  *                                  float *out, uint64_t K, uint64_t r0, uint64_t r1)
  * W is the packed copy; r0 and r1 are multiples of 4, K is a multiple of 128.
  */
-	.global matmul_q8_0_v2_packed_arm64
-	.type matmul_q8_0_v2_packed_arm64, %function
-	.p2align 4
-matmul_q8_0_v2_packed_arm64:
+GTEXT(matmul_q8_0_v2_packed_arm64)
+SECTION_FUNC(TEXT, matmul_q8_0_v2_packed_arm64)
 	cmp	x5, x6
 	b.hs	.Lpacked_ret
+	lsr	x9, x4, #7
+	cbz	x9, .Lpacked_ret
 	add	x7, x4, x4, lsr #4
 	madd	x8, x5, x7, x0
 	add	x3, x3, x5, lsl #2
-	lsr	x9, x4, #7
 
 .Lpacked_row4:
 	movi	v0.4s, #0
@@ -522,12 +523,12 @@ matmul_q8_0_v2_packed_arm64:
  * xq holds token t at xq + t * K, xs4 holds [block][4] scales,
  * and token t writes out + t * ldo.
  */
-	.global matmul_q8_0_packed_b4_arm64
-	.type matmul_q8_0_packed_b4_arm64, %function
-	.p2align 4
-matmul_q8_0_packed_b4_arm64:
+GTEXT(matmul_q8_0_packed_b4_arm64)
+SECTION_FUNC(TEXT, matmul_q8_0_packed_b4_arm64)
 	cmp	x5, x6
 	b.hs	.Lb4_ret
+	lsr	x10, x4, #7
+	cbz	x10, .Lb4_ret
 	stp	d8, d9, [sp, #-80]!
 	stp	d10, d11, [sp, #16]
 	stp	d12, d13, [sp, #32]
@@ -537,7 +538,6 @@ matmul_q8_0_packed_b4_arm64:
 	madd	x8, x5, x9, x0
 	add	x3, x3, x5, lsl #2
 	lsl	x7, x7, #2
-	lsr	x10, x4, #7
 	add	x16, x1, x4
 	add	x17, x16, x4
 	add	x11, x17, x4
@@ -611,12 +611,12 @@ matmul_q8_0_packed_b4_arm64:
  *                                 uint64_t K, uint64_t r0, uint64_t r1)
  * Legacy v1 FP32 scales support.
  * ---------------------------------------------------------------------------- */
-	.global matmul_q8_0_v1_range_arm64
-	.type matmul_q8_0_v1_range_arm64, %function
-	.p2align 4
-matmul_q8_0_v1_range_arm64:
+GTEXT(matmul_q8_0_v1_range_arm64)
+SECTION_FUNC(TEXT, matmul_q8_0_v1_range_arm64)
 	cmp	x5, x6
 	b.hs	.Lmm1_early_ret
+	lsr	x8, x4, #7
+	cbz	x8, .Lmm1_early_ret
 
 	stp	x19, x20, [sp, #-48]!
 	stp	x21, x22, [sp, #16]
@@ -626,7 +626,7 @@ matmul_q8_0_v1_range_arm64:
 	madd	x20, x5, x7, x0
 	add	x21, x3, x5, lsl #2
 	sub	x22, x6, x5
-	lsr	x23, x4, #7
+	mov	x23, x8
 	lsl	x24, x7, #2
 
 	cmp	x22, #4
@@ -724,10 +724,8 @@ matmul_q8_0_v1_range_arm64:
  * float dot_f32_arm64(const float *a, const float *b, uint64_t n)
  * n is multiple of 16 (head_dim = 128)
  * ---------------------------------------------------------------------------- */
-	.global dot_f32_arm64
-	.type dot_f32_arm64, %function
-	.p2align 4
-dot_f32_arm64:
+GTEXT(dot_f32_arm64)
+SECTION_FUNC(TEXT, dot_f32_arm64)
 	movi	v0.4s, #0
 	movi	v1.4s, #0
 	movi	v2.4s, #0
@@ -758,10 +756,8 @@ dot_f32_arm64:
  * void saxpy_f32_arm64(float *dst, const float *src, uint64_t n, float alpha)
  * x0 = dst, x1 = src, x2 = n (multiple of 16), s0 = alpha
  * ---------------------------------------------------------------------------- */
-	.global saxpy_f32_arm64
-	.type saxpy_f32_arm64, %function
-	.p2align 4
-saxpy_f32_arm64:
+GTEXT(saxpy_f32_arm64)
+SECTION_FUNC(TEXT, saxpy_f32_arm64)
 	dup	v7.4s, v0.s[0]
 	lsr	x3, x2, #4
 	cbz	x3, .Lsax_done
@@ -791,10 +787,9 @@ saxpy_f32_arm64:
 	fmla	v\b\().4s, v26.4s, v24.s[0]
 .endm
 
-	.global attention_values_128_arm64
-	.type attention_values_128_arm64, %function
-	.p2align 4
-attention_values_128_arm64:
+GTEXT(attention_values_128_arm64)
+SECTION_FUNC(TEXT, attention_values_128_arm64)
+	cbz	x3, .Lattn_zero
 	add	x4, x0, #512
 .Lattn_slice:
 	movi	v0.4s, #0
@@ -844,15 +839,21 @@ attention_values_128_arm64:
 	cmp	x0, x4
 	b.lo	.Lattn_slice
 	ret
+.Lattn_zero:
+	movi	v0.4s, #0
+	mov	x5, #512
+.Lattn_zlp:
+	stp	q0, q0, [x0], #32
+	subs	x5, x5, #32
+	b.ne	.Lattn_zlp
+	ret
 	.size attention_values_128_arm64, .-attention_values_128_arm64
 
 /* ----------------------------------------------------------------------------
  * void vec_add_arm64(float *dst, const float *src, uint64_t n)
  * ---------------------------------------------------------------------------- */
-	.global vec_add_arm64
-	.type vec_add_arm64, %function
-	.p2align 4
-vec_add_arm64:
+GTEXT(vec_add_arm64)
+SECTION_FUNC(TEXT, vec_add_arm64)
 	lsr	x3, x2, #4
 	cbz	x3, .Lva_done
 .Lva_lp:
@@ -874,15 +875,50 @@ vec_add_arm64:
 	ret
 	.size vec_add_arm64, .-vec_add_arm64
 
-	.global rmsnorm_add_arm64
-	.type rmsnorm_add_arm64, %function
-	.p2align 4
-rmsnorm_add_arm64:
+.macro RMSNORM_REDUCE_APPLY lbl_apply, lbl_done
+	fadd	v1.4s, v1.4s, v2.4s
+	faddp	v1.4s, v1.4s, v1.4s
+	faddp	s1, v1.2s			/* sum_sq */
+
+	ucvtf	s2, x3				/* (float)n */
+	fdiv	s1, s1, s2			/* mean_sq */
+	fadd	s1, s1, s0			/* mean_sq + eps */
+	fsqrt	s1, s1
+	fmov	s3, #1.0
+	fdiv	s1, s3, s1			/* inv_rms */
+	dup	v7.4s, v1.s[0]
+
+	lsr	x5, x3, #4
+\lbl_apply:
+	ldp	q1, q2, [x1], #32
+	ldp	q3, q4, [x2], #32
+	fmul	v1.4s, v1.4s, v7.4s
+	fmul	v2.4s, v2.4s, v7.4s
+	fmul	v1.4s, v1.4s, v3.4s
+	fmul	v2.4s, v2.4s, v4.4s
+	stp	q1, q2, [x0], #32
+
+	ldp	q1, q2, [x1], #32
+	ldp	q3, q4, [x2], #32
+	fmul	v1.4s, v1.4s, v7.4s
+	fmul	v2.4s, v2.4s, v7.4s
+	fmul	v1.4s, v1.4s, v3.4s
+	fmul	v2.4s, v2.4s, v4.4s
+	stp	q1, q2, [x0], #32
+
+	subs	x5, x5, #1
+	b.ne	\lbl_apply
+\lbl_done:
+	ret
+.endm
+
+GTEXT(rmsnorm_add_arm64)
+SECTION_FUNC(TEXT, rmsnorm_add_arm64)
 	movi	v1.4s, #0
 	movi	v2.4s, #0
 	mov	x6, x1
 	lsr	x5, x3, #4
-	cbz	x5, .Lrms_done
+	cbz	x5, .Lrms_add_done
 .Lrms_add_sum:
 	ldp	q3, q4, [x6]
 	ldp	q5, q6, [x4], #32
@@ -900,17 +936,15 @@ rmsnorm_add_arm64:
 	fmla	v2.4s, v4.4s, v4.4s
 	subs	x5, x5, #1
 	b.ne	.Lrms_add_sum
-	b	.Lrms_reduce
+	RMSNORM_REDUCE_APPLY .Lrms_add_apply, .Lrms_add_done
 	.size rmsnorm_add_arm64, .-rmsnorm_add_arm64
 
 /* ----------------------------------------------------------------------------
  * void rmsnorm_arm64(float *out, const float *x, const float *w, uint64_t n, float eps)
  * x0 = out, x1 = x, x2 = w, x3 = n (multiple of 16), s0 = eps
  * ---------------------------------------------------------------------------- */
-	.global rmsnorm_arm64
-	.type rmsnorm_arm64, %function
-	.p2align 4
-rmsnorm_arm64:
+GTEXT(rmsnorm_arm64)
+SECTION_FUNC(TEXT, rmsnorm_arm64)
 	movi	v1.4s, #0
 	movi	v2.4s, #0
 	mov	x4, x1
@@ -925,45 +959,10 @@ rmsnorm_arm64:
 	fmla	v2.4s, v6.4s, v6.4s
 	subs	x5, x5, #1
 	b.ne	.Lrms_sum
-
-.Lrms_reduce:
-	fadd	v1.4s, v1.4s, v2.4s
-	faddp	v1.4s, v1.4s, v1.4s
-	faddp	s1, v1.2s			/* sum_sq */
-
-	ucvtf	s2, x3				/* (float)n */
-	fdiv	s1, s1, s2			/* mean_sq */
-	fadd	s1, s1, s0			/* mean_sq + eps */
-	fsqrt	s1, s1
-	fmov	s3, #1.0
-	fdiv	s1, s3, s1			/* inv_rms */
-	dup	v7.4s, v1.s[0]
-
-	lsr	x5, x3, #4
-.Lrms_apply:
-	ldp	q1, q2, [x1], #32
-	ldp	q3, q4, [x2], #32
-	fmul	v1.4s, v1.4s, v7.4s
-	fmul	v2.4s, v2.4s, v7.4s
-	fmul	v1.4s, v1.4s, v3.4s
-	fmul	v2.4s, v2.4s, v4.4s
-	stp	q1, q2, [x0], #32
-
-	ldp	q1, q2, [x1], #32
-	ldp	q3, q4, [x2], #32
-	fmul	v1.4s, v1.4s, v7.4s
-	fmul	v2.4s, v2.4s, v7.4s
-	fmul	v1.4s, v1.4s, v3.4s
-	fmul	v2.4s, v2.4s, v4.4s
-	stp	q1, q2, [x0], #32
-
-	subs	x5, x5, #1
-	b.ne	.Lrms_apply
-.Lrms_done:
-	ret
+	RMSNORM_REDUCE_APPLY .Lrms_apply, .Lrms_done
 	.size rmsnorm_arm64, .-rmsnorm_arm64
 
-	.section .rodata
+	.section .rodata.quantize_x_q8_0_arm64, "a", %progbits
 	.p2align 4
 .Lqx_consts:
 	.float 127.0

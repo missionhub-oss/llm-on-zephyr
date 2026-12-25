@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROUND = re.compile(r"\[profile\] round=(\d+)/(\d+)")
-END = re.compile(r"(?:llm-zephyr|uart):~\$|\[profile\] (?:round=|serial decode=)")
+END = re.compile(r"(?:zllm|llm-zephyr|uart):~\$|\[profile\] (?:round=|serial decode=)")
 BENCH = re.compile(
     r"\[bench pp(\d+)/tg(\d+)\] threads=\s*(\d+) \| pp\d+:\s*([\d.]+) tok/s .*"
     r"\| tg\d+:\s*([\d.]+) tok/s"

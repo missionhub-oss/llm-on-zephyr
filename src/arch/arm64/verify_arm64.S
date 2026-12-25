@@ -1,6 +1,14 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * AArch64 NEON + DotProd batched verification kernel (8 rows x 4 tokens).
+ */
+
+#include <zephyr/toolchain.h>
+#include <zephyr/linker/sections.h>
+
+_ASM_FILE_PROLOGUE
 	.arch armv8.2-a+dotprod+fp16
-	.text
 
 /* Four tokens share two adjacent four-row weight tiles. Eight independent
  * integer accumulators cover the SDOT latency on Cortex-A76.
@@ -79,14 +87,15 @@
 /* Same ABI as matmul_q8_0_packed_b4_arm64. K is a multiple of 128,
  * r0 and r1 are four-row aligned. The scale order is [block][token].
  */
-	.global verification_b4_arm64
-#ifdef __ELF__
-	.type verification_b4_arm64, %function
-#endif
-	.p2align 5
-verification_b4_arm64:
+GTEXT(verification_b4_arm64)
+SECTION_FUNC(TEXT, verification_b4_arm64)
 	cmp	x5, x6
 	b.hs	.Lverify_ret
+	lsr	x15, x4, #7
+	cbz	x15, .Lverify_ret
+	sub	x17, x6, x5
+	tst	x17, #3
+	b.ne	.Lverify_ret
 	stp	d8, d9, [sp, #-64]!
 	stp	d10, d11, [sp, #16]
 	stp	d12, d13, [sp, #32]
@@ -152,6 +161,4 @@ verification_b4_arm64:
 	ldp	d8, d9, [sp], #64
 .Lverify_ret:
 	ret
-#ifdef __ELF__
 	.size verification_b4_arm64, .-verification_b4_arm64
-#endif

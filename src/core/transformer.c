@@ -1,7 +1,7 @@
-#include <arm_neon.h>
 #include <math.h>
 #include <string.h>
 #include <zephyr/kernel.h>
+#include "cpu_ops.h"
 #include "llm_engine.h"
 #include "rknpu_runtime.h"
 #include "rknpu_trace.h"
@@ -64,118 +64,17 @@ static void compute_rope_cs(float *cos_out, float *sin_out, const double *inv_fr
 static void rope_apply(float *vecs, const float *cos_tab, const float *sin_tab,
 		       uint32_t n_heads, uint32_t head_dim)
 {
-	uint32_t half = head_dim / 2U;
-
-	for (uint32_t h = 0; h < n_heads; h++) {
-		float *v0 = vecs + (size_t)h * head_dim;
-		float *v1 = v0 + half;
-		uint32_t i = 0;
-		for (; i + 4U <= half; i += 4U) {
-			float32x4_t x0 = vld1q_f32(v0 + i);
-			float32x4_t x1 = vld1q_f32(v1 + i);
-			float32x4_t c = vld1q_f32(cos_tab + i);
-			float32x4_t s = vld1q_f32(sin_tab + i);
-			float32x4_t y0 = vfmsq_f32(vmulq_f32(x0, c), x1, s);
-			float32x4_t y1 = vfmaq_f32(vmulq_f32(x1, c), x0, s);
-			vst1q_f32(v0 + i, y0);
-			vst1q_f32(v1 + i, y1);
-		}
-		for (; i < half; i++) {
-			float x0 = v0[i];
-			float x1 = v1[i];
-			float c = cos_tab[i];
-			float s = sin_tab[i];
-			v0[i] = x0 * c - x1 * s;
-			v1[i] = x1 * c + x0 * s;
-		}
-	}
-}
-
-/* Fast NEON 4-wide expf(x) accurate to < 2e-7 relative error */
-static inline float32x4_t fast_expf_neon(float32x4_t x)
-{
-	const float32x4_t v_min = vdupq_n_f32(-88.0f);
-	const float32x4_t v_max = vdupq_n_f32(88.0f);
-	const float32x4_t v_inv_ln2 = vdupq_n_f32(1.4426950408889634f);
-	const float32x4_t v_ln2_hi = vdupq_n_f32(0.693359375f);
-	const float32x4_t v_ln2_lo = vdupq_n_f32(-2.12194440e-4f);
-	const float32x4_t c1 = vdupq_n_f32(1.0f);
-	const float32x4_t c2 = vdupq_n_f32(0.5f);
-	const float32x4_t c3 = vdupq_n_f32(0.1666666716f);
-	const float32x4_t c4 = vdupq_n_f32(0.0416666679f);
-	const float32x4_t c5 = vdupq_n_f32(0.00833333377f);
-	const float32x4_t c6 = vdupq_n_f32(0.00138888892f);
-
-	x = vminq_f32(vmaxq_f32(x, v_min), v_max);
-	float32x4_t z = vrndnq_f32(vmulq_f32(x, v_inv_ln2));
-	float32x4_t r = vfmsq_f32(vfmsq_f32(x, z, v_ln2_hi), z, v_ln2_lo);
-
-	float32x4_t p = vfmaq_f32(c5, r, c6);
-	p = vfmaq_f32(c4, r, p);
-	p = vfmaq_f32(c3, r, p);
-	p = vfmaq_f32(c2, r, p);
-	p = vfmaq_f32(c1, r, p);
-	p = vfmaq_f32(c1, r, p);
-
-	int32x4_t ki = vaddq_s32(vcvtq_s32_f32(z), vdupq_n_s32(127));
-	float32x4_t scale = vreinterpretq_f32_s32(vshlq_n_s32(ki, 23));
-	return vmulq_f32(p, scale);
+	zllm_cpu_rope_apply(vecs, cos_tab, sin_tab, n_heads, head_dim);
 }
 
 static void softmax_inplace(float *x, uint32_t n)
 {
-	float maxv = x[0];
-	for (uint32_t i = 1; i < n; i++) {
-		if (x[i] > maxv) {
-			maxv = x[i];
-		}
-	}
-
-	float32x4_t vmax = vdupq_n_f32(maxv);
-	float32x4_t vsum = vdupq_n_f32(0.0f);
-	uint32_t i = 0;
-	for (; i + 4U <= n; i += 4U) {
-		float32x4_t e = fast_expf_neon(vsubq_f32(vld1q_f32(x + i), vmax));
-		vst1q_f32(x + i, e);
-		vsum = vaddq_f32(vsum, e);
-	}
-	float sum = vaddvq_f32(vsum);
-	for (; i < n; i++) {
-		float e = expf(x[i] - maxv);
-		x[i] = e;
-		sum += e;
-	}
-
-	float inv_sum = 1.0f / sum;
-	float32x4_t vinv = vdupq_n_f32(inv_sum);
-	i = 0;
-	for (; i + 4U <= n; i += 4U) {
-		vst1q_f32(x + i, vmulq_f32(vld1q_f32(x + i), vinv));
-	}
-	for (; i < n; i++) {
-		x[i] *= inv_sum;
-	}
+	zllm_cpu_softmax_inplace(x, n);
 }
 
 static void silu_mul_to(float *dst, const float *gate, const float *up, uint32_t n)
 {
-	const float32x4_t v_one = vdupq_n_f32(1.0f);
-	uint32_t i = 0;
-
-	for (; i + 4U <= n; i += 4U) {
-		float32x4_t g = vld1q_f32(gate + i);
-		float32x4_t u = vld1q_f32(up + i);
-		float32x4_t e = fast_expf_neon(vnegq_f32(g));
-		float32x4_t sig = vdivq_f32(v_one, vaddq_f32(v_one, e));
-
-		vst1q_f32(dst + i, vmulq_f32(vmulq_f32(g, sig), u));
-	}
-	for (; i < n; i++) {
-		float g = gate[i];
-		float sig = 1.0f / (1.0f + expf(-g));
-
-		dst[i] = (g * sig) * up[i];
-	}
+	zllm_cpu_silu_mul_to(dst, gate, up, n);
 }
 
 static void silu_mul(float *gate, const float *up, uint32_t n)
@@ -427,35 +326,9 @@ static void pack_matrix(uint8_t *packed, const uint8_t *src, uint64_t m, uint64_
 
 	for (uint64_t tile = start; tile < end; tile++, src += 4 * stride) {
 		const uint8_t *rows[] = {src, src + stride, src + 2 * stride, src + 3 * stride};
-		for (uint64_t quad = 0; quad < k / 128; quad++) {
-			/* Eight four-row SDOT operands per block, followed by four scale vectors. */
-			for (uint64_t block = 0; block < 4; block++) {
-				uint64_t off = quad * 128 + block * 32;
-				for (uint64_t half = 0; half < 2; half++, off += 16) {
-					int32x4_t a = vreinterpretq_s32_u8(vld1q_u8(rows[0] + off));
-					int32x4_t b = vreinterpretq_s32_u8(vld1q_u8(rows[1] + off));
-					int32x4_t c = vreinterpretq_s32_u8(vld1q_u8(rows[2] + off));
-					int32x4_t d = vreinterpretq_s32_u8(vld1q_u8(rows[3] + off));
-					int64x2_t ab0 = vreinterpretq_s64_s32(vzip1q_s32(a, b));
-					int64x2_t cd0 = vreinterpretq_s64_s32(vzip1q_s32(c, d));
-					int64x2_t ab1 = vreinterpretq_s64_s32(vzip2q_s32(a, b));
-					int64x2_t cd1 = vreinterpretq_s64_s32(vzip2q_s32(c, d));
-					uint8_t *out = dst + block * 128 + half * 64;
 
-					vst1q_u8(out, vreinterpretq_u8_s64(vzip1q_s64(ab0, cd0)));
-					vst1q_u8(out + 16, vreinterpretq_u8_s64(vzip2q_s64(ab0, cd0)));
-					vst1q_u8(out + 32, vreinterpretq_u8_s64(vzip1q_s64(ab1, cd1)));
-					vst1q_u8(out + 48, vreinterpretq_u8_s64(vzip2q_s64(ab1, cd1)));
-				}
-			}
-			for (uint64_t block = 0; block < 4; block++) {
-				uint64_t off = k + quad * 8 + block * 2;
-				for (uint64_t row = 0; row < 4; row++) {
-					memcpy(dst + 512 + block * 8 + row * 2, rows[row] + off, 2);
-				}
-			}
-			dst += 544;
-		}
+		zllm_cpu_pack_q8_v2_tile(dst, rows, k);
+		dst += (k / 128) * 544;
 	}
 }
 
@@ -754,30 +627,7 @@ static inline bool better_logit(float value, uint32_t index, float best, uint32_
 
 static uint32_t max_logit_range(const float *logits, uint32_t first, uint32_t end, uint32_t best)
 {
-	float value = best == UINT32_MAX ? -INFINITY : logits[best];
-	uint32_t i = first;
-	for (; end - i >= 16U; i += 16U) {
-		float32x4_t a = vld1q_f32(logits + i);
-		float32x4_t b = vld1q_f32(logits + i + 4);
-		float32x4_t c = vld1q_f32(logits + i + 8);
-		float32x4_t d = vld1q_f32(logits + i + 12);
-		float32x4_t maxima = vmaxq_f32(vmaxq_f32(a, b), vmaxq_f32(c, d));
-		if (better_logit(vmaxvq_f32(maxima), i, value, best)) {
-			for (uint32_t j = i; j < i + 16U; j++) {
-				if (better_logit(logits[j], j, value, best)) {
-					best = j;
-					value = logits[j];
-				}
-			}
-		}
-	}
-	for (; i < end; i++) {
-		if (better_logit(logits[i], i, value, best)) {
-			best = i;
-			value = logits[i];
-		}
-	}
-	return best;
+	return zllm_cpu_max_logit_range(logits, first, end, best);
 }
 
 static void lm_head_epilogue(void *arg, uint64_t u0, uint64_t u1, uint32_t tid)
