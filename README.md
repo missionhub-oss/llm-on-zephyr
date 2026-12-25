@@ -10,6 +10,8 @@
   <img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache-2.0" />
 </p>
 
+<p><strong>English</strong> · <a href="README_zh.md">简体中文</a></p>
+
 </div>
 
 ![zLLM on Zephyr vs Debian Linux llama.cpp](assets/demo.gif)
