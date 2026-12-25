@@ -26,6 +26,28 @@
   <img alt="zLLM Performance Benchmarks" src="assets/benchmarks-light.png" width="100%" />
 </picture>
 
+## Demos
+
+### Live Sandbox Games (`app run arkanoid|cube3d ansi`)
+
+![Live Sandbox Games](assets/demo-games.gif)
+
+### Self-Healing Sandbox (`app heal fault_div0`)
+
+![Self-Healing Sandbox](assets/demo-heal.gif)
+
+### Kernel Fault Surgeon (`guard surgeon`)
+
+![Kernel Fault Surgeon](assets/demo-surgeon.gif)
+
+### Zero-Float JEV1 INT8 Security Guard (`guard jev`)
+
+![JEV1 Security Guard](assets/demo-jev.gif)
+
+### On-Device Mini-GPT Trainer (`train 80 tui`)
+
+![On-Device Mini-GPT Trainer](assets/demo-train.gif)
+
 ## Quick Start
 
 ```bash
@@ -68,6 +90,10 @@ python3 -m unittest discover -s zllm/tests -v
 - [RKNPU Pipeline Profiling](docs/rknpu-profiling.md)
 - [ROCK 5B+ Decode Experiments](docs/rk3588-decode.md)
 - [ATK-DLRK3588 Guide](docs/atk-dlrk3588.md)
+
+## Acknowledgments
+
+Thanks to [`alesha-pro/llm.asm`](https://github.com/alesha-pro/llm.asm) for pioneering bare-metal LLM inference, on-device training, kernel fault verification, and the `.asmbin` / `TLG1` / `.gptckpt` / `JEV1` / Tiny-C format designs that inspired zLLM's independent Zephyr RTOS implementation. Thanks also to [`zephyrproject-rtos/zephyr`](https://github.com/zephyrproject-rtos/zephyr) and [`processmission/qemu`](https://github.com/processmission/qemu).
 
 ## License
 
