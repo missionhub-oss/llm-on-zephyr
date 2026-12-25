@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRATCH = os.environ.get("ZLLM_RECORD_SCRATCH", os.path.join(ROOT, "scratch"))
-OUT_MP4 = os.path.join(ROOT, "assets", "demo_zephyr_vs_llama_4core.mp4")
+OUT_MP4 = os.path.join(SCRATCH, "demo_zephyr_vs_llama_4core.mp4")
 OUT_GIF = os.path.join(ROOT, "assets", "demo.gif")
 
 PROMPTS = [

@@ -15,7 +15,7 @@
 ![zLLM on Zephyr vs Debian Linux llama.cpp](assets/demo.gif)
 
 <p align="center">
-  <sub>4 vCPU / 2 GiB QEMU ARM64 HVF · <a href="assets/demo_zephyr_vs_llama_4core.mp4">Full HD MP4</a></sub>
+  <sub>4 vCPU / 2 GiB QEMU ARM64 HVF</sub>
 </p>
 
 ## Benchmarks
@@ -28,25 +28,38 @@
 
 ## Demos
 
-### Live Sandbox Games (`app run arkanoid|cube3d ansi`)
-
-![Live Sandbox Games](assets/demo-games.gif)
-
-### Self-Healing Sandbox (`app heal fault_div0`)
-
-![Self-Healing Sandbox](assets/demo-heal.gif)
-
-### Kernel Fault Surgeon (`guard surgeon`)
-
-![Kernel Fault Surgeon](assets/demo-surgeon.gif)
-
-### Zero-Float JEV1 INT8 Security Guard (`guard jev`)
-
-![JEV1 Security Guard](assets/demo-jev.gif)
-
-### On-Device Mini-GPT Trainer (`train 80 tui`)
-
-![On-Device Mini-GPT Trainer](assets/demo-train.gif)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Arkanoid (<code>app run arkanoid ansi</code>)</strong><br/>
+      <img src="assets/demo-arkanoid.gif" alt="Arkanoid" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Cube3D (<code>app run cube3d ansi</code>)</strong><br/>
+      <img src="assets/demo-cube3d.gif" alt="Cube3D" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Self-Healing Sandbox (<code>app heal fault_div0</code>)</strong><br/>
+      <img src="assets/demo-heal.gif" alt="Self-Healing Sandbox" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Kernel Fault Surgeon (<code>guard surgeon</code>)</strong><br/>
+      <img src="assets/demo-surgeon.gif" alt="Kernel Fault Surgeon" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Zero-Float JEV1 Guard (<code>guard jev</code>)</strong><br/>
+      <img src="assets/demo-jev.gif" alt="JEV1 Security Guard" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>On-Device Mini-GPT Trainer (<code>train 80 tui</code>)</strong><br/>
+      <img src="assets/demo-train.gif" alt="On-Device Mini-GPT Trainer" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ## Quick Start
 

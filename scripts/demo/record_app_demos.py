@@ -453,12 +453,12 @@ def record_jev_demo(session, font, title_font):
 def record_games_demo(session, font, title_font):
     # Full-bleed 64x16 half-block pixel canvas (edge-to-edge arcade viewport)
     screen = TerminalScreen(cols=64, rows=16)
-    frames, delays = [], []
 
-    for app_name, title, count in (
-        ("arkanoid", "Arkanoid", 32),
-        ("cube3d", "Cube3D", 24),
+    for app_name, title, count, out_name in (
+        ("arkanoid", "Arkanoid", 32, "demo-arkanoid.gif"),
+        ("cube3d", "Cube3D", 24, "demo-cube3d.gif"),
     ):
+        frames, delays = [], []
         cmd = f"app run {app_name} ansi {count}"
         raw = session.run_cmd(cmd, timeout=35.0)
         chunks = re.split(r"\x1b\[2J\x1b\[H|\x1b\[H", raw)
@@ -478,9 +478,8 @@ def record_games_demo(session, font, title_font):
                 render_screen(screen, title, font, title_font, cw=14, ch_h=28,
                               pad_x=10, pad_y=10, highlight_tokens=False)
             )
-            delays.append(95 if idx + 1 < len(anim_chunks) else 500)
-
-    save_gif(frames, delays, os.path.join(ASSETS, "demo-games.gif"))
+            delays.append(95)
+        save_gif(frames, delays, os.path.join(ASSETS, out_name))
 
 
 def record_heal_demo(session, font, title_font):
