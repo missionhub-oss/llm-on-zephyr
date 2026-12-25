@@ -1,4 +1,6 @@
 /*
+ * Copyright (c) 2026 Process Mission
+ *
  * SPDX-License-Identifier: Apache-2.0
  *
  * Independent Zephyr RTOS C11 multi-model loader definitions.

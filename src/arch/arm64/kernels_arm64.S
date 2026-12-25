@@ -1,4 +1,6 @@
 /*
+ * Copyright (c) 2026 Process Mission
+ *
  * SPDX-License-Identifier: Apache-2.0
  *
  * Hand-tuned AArch64 NEON + DotProd (SDOT) + FP16 (FCVTL) kernels

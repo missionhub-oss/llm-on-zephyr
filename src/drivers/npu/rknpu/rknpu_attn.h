@@ -1,4 +1,8 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * Copyright (c) 2026 Process Mission
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #ifndef LLM_ON_ZEPHYR_RKNPU_ATTN_H
 #define LLM_ON_ZEPHYR_RKNPU_ATTN_H

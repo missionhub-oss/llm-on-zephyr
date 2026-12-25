@@ -1,4 +1,8 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * Copyright (c) 2026 Process Mission
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #include "shell_common.h"
 
@@ -134,6 +138,9 @@ static int cmd_guard_jev(const struct shell *sh, size_t argc, char **argv)
 			    iters, (long long)avg_ns);
 		return 0;
 	}
+	if (argc >= 2 && (!strcmp(argv[1], "demo") || !strcmp(argv[1], "test"))) {
+		return zllm_jev_selftest(sh);
+	}
 	if (argc < 2 || !strcmp(argv[1], "status")) {
 		struct zllm_jev_stats st;
 
@@ -145,7 +152,7 @@ static int cmd_guard_jev(const struct shell *sh, size_t argc, char **argv)
 			    (unsigned long long)st.total_hotswaps);
 		return 0;
 	}
-	shell_error(sh, "Usage: guard jev [status|bench]");
+	shell_error(sh, "Usage: guard jev [status|bench|demo]");
 	return -EINVAL;
 }
 
@@ -166,7 +173,7 @@ ZLLM_SHELL_DEFINE_WRAPPER(guard_surgeon)
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	sub_guard,
 #ifdef CONFIG_ZLLM_JEV
-	SHELL_CMD_ARG(jev, NULL, "Zero-float JEV1 INT8 guard: status | bench",
+	SHELL_CMD_ARG(jev, NULL, "Zero-float JEV1 INT8 guard: status | bench | demo",
 		      ZLLM_SHELL_HANDLER(guard_jev), 1, 1),
 #endif
 #ifdef CONFIG_ZLLM_SURGEON
@@ -214,9 +221,26 @@ static int cmd_app_list(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_app_run(const struct shell *sh, size_t argc, char **argv)
 {
-	ARG_UNUSED(argc);
+	bool ansi = false;
+	uint32_t frames = 1U;
+
 	ensure_sandbox_init();
-	struct zllm_tinyc_run_result res;
+	for (size_t i = 2U; i < argc; ++i) {
+		if (!strcmp(argv[i], "ansi")) {
+			ansi = true;
+		} else if (!strcmp(argv[i], "ascii")) {
+			ansi = false;
+		} else {
+			int err = 0;
+			unsigned long v = shell_strtoul(argv[i], 10, &err);
+
+			if (!err && v > 0UL && v <= 120UL) {
+				frames = (uint32_t)v;
+			}
+		}
+	}
+
+	struct zllm_tinyc_run_result res = { 0 };
 	struct zllm_tinyc_host_env env = {
 		.canvas = zllm_canvas_default(),
 		.ticks_ms = (uint32_t)k_uptime_get(),
@@ -225,16 +249,27 @@ static int cmd_app_run(const struct shell *sh, size_t argc, char **argv)
 		.vram_total_mib = 1920,
 		.gpu_temp_c = 45,
 	};
-	int rc = zllm_appfs_run(argv[1], 1, 0, &env, &res);
 
-	if (rc != 0) {
-		shell_error(sh, "app %s failed (%d, fault=%s)",
-			    argv[1], rc, zllm_tinyc_fault_name(res.fault));
-		return rc;
+	for (uint32_t f = 0U; f < frames; ++f) {
+		env.ticks_ms = (uint32_t)k_uptime_get();
+		int rc = zllm_appfs_run(argv[1], 1, 0, &env, &res);
+
+		if (rc != 0) {
+			shell_error(sh, "app %s failed (%d, fault=%s)",
+				    argv[1], rc, zllm_tinyc_fault_name(res.fault));
+			return rc;
+		}
+		if (frames > 1U) {
+			shell_fprintf(sh, SHELL_NORMAL,
+				      (f == 0U) ? "\x1b[2J\x1b[H" : "\x1b[H");
+		}
+		zllm_canvas_print(zllm_canvas_default(), sh, ansi);
+		if (frames > 1U && f + 1U < frames) {
+			k_msleep(50);
+		}
 	}
-	zllm_canvas_print(zllm_canvas_default(), sh, false);
-	shell_print(sh, "[app] %s ran %u steps, nonbg=%u, crc=0x%08x",
-		    argv[1], res.steps_used,
+	shell_print(sh, "[app] %s ran %u steps (%u frame%s), nonbg=%u, crc=0x%08x",
+		    argv[1], res.steps_used, frames, (frames == 1U) ? "" : "s",
 		    zllm_canvas_count_nonbg(zllm_canvas_default(),
 					    zllm_theme_current()->bg),
 		    zllm_canvas_checksum(zllm_canvas_default()));
@@ -287,8 +322,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	sub_app,
 	SHELL_CMD_ARG(list, NULL, "List Tiny-C apps in RAM-FS",
 		      ZLLM_SHELL_HANDLER(app_list), 1, 0),
-	SHELL_CMD_ARG(run, NULL, "Run sandbox app: run <name>",
-		      ZLLM_SHELL_HANDLER(app_run), 2, 0),
+	SHELL_CMD_ARG(run, NULL, "Run sandbox app: run <name> [ansi|ascii] [frames]",
+		      ZLLM_SHELL_HANDLER(app_run), 2, 2),
 	SHELL_CMD_ARG(heal, NULL, "Demonstrate fault trap & self-heal [preset]",
 		      ZLLM_SHELL_HANDLER(app_heal), 1, 1),
 	SHELL_CMD_ARG(theme, NULL, "Show or set canvas theme [preset]",
