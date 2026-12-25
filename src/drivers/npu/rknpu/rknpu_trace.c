@@ -2,7 +2,9 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef CONFIG_SHELL
 #include <zephyr/shell/shell.h>
+#endif
 #include "rknpu_trace.h"
 
 #define CAPACITY 4096U
@@ -38,6 +40,7 @@ void rknpu_trace_record(uint64_t start, uint64_t duration, uint8_t track, uint8_
 	k_spin_unlock(&trace_lock, key);
 }
 
+#ifdef CONFIG_SHELL
 /* Sort endpoints only during summary. Bit zero distinguishes start and end. */
 static uint16_t edges[2 * CAPACITY];
 
@@ -221,6 +224,15 @@ int rknpu_trace_cmd(const struct shell *sh, size_t argc, char **argv)
 		}
 		return 0;
 	}
-	shell_error(sh, "Usage: zllm npu trace on|off|status|clear|summary|dump [max_events]");
+	shell_error(sh, "Usage: npu trace on|off|status|clear|summary|dump [max_events]");
 	return -EINVAL;
 }
+#else
+int rknpu_trace_cmd(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(sh);
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	return -ENOTSUP;
+}
+#endif

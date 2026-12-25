@@ -5,12 +5,14 @@ import pty
 import re
 import select
 import subprocess
+import sys
 import time
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRATCH = os.path.join(ROOT, "scratch")
+SCRATCH = os.environ.get("ZLLM_RECORD_SCRATCH", os.path.join(ROOT, "scratch"))
 OUT_MP4 = os.path.join(ROOT, "demo_zephyr_vs_llama_4core.mp4")
+OUT_GIF = os.path.join(ROOT, "assets", "demo.gif")
 
 PROMPTS = [
     ("Turn 1", "Explain how a CPU cache works in 3 concise sentences."),
@@ -76,58 +78,61 @@ def parse_prompt_tps(clean_text):
 
 
 def capture_zephyr():
-    print("[capture] Starting 4 vCPU ARM64 Zephyr HVF Shell...")
+    print("[capture] Starting 4 vCPU ARM64 Zephyr HVF Shell (zLLM)...")
+    elf_path = os.environ.get("ZLLM_ELF", os.path.join(ROOT, "build-4t/zephyr/zephyr.elf"))
+    model_path = os.environ.get("ZLLM_MODEL", os.path.join(ROOT, "models/qwen3-0.6b-q8_0.asmbin"))
     master_fd, slave_fd = pty.openpty()
-    cmd = [
-        os.path.join(ROOT, "scripts/run_hvf.sh"),
-        os.path.join(ROOT, "build-4t/zephyr/zephyr.elf"),
-        "4",
-        os.path.join(ROOT, "models/qwen3-0.6b-q8_0.asmbin"),
-    ]
+    cmd = [os.path.join(ROOT, "scripts/run_hvf.sh"), elf_path, "4", model_path]
     proc = subprocess.Popen(cmd, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)
     os.close(slave_fd)
 
     rounds = []
-    boot_events, boot_txt = read_until_prompt(master_fd, b"llm-zephyr:~$ ", timeout_s=20.0)
-    # Strip the 4 Zephyr kernel boot lines so the terminal opens cleanly on the zephyr.llm logo
+    boot_events, boot_txt = read_until_prompt(master_fd, b"zllm:~$ ", timeout_s=20.0)
+    # Strip early kernel boot lines so the terminal opens cleanly on the zLLM logo
     cleaned_boot = strip_ansi(boot_txt)
-    logo_idx = cleaned_boot.find("▄▄")
+    logo_idx = cleaned_boot.find("██")
     if logo_idx != -1:
         line_start = cleaned_boot.rfind("\n", 0, logo_idx)
         cleaned_boot = cleaned_boot[line_start + 1 :] if line_start != -1 else cleaned_boot[logo_idx:]
-    cleaned_boot = re.sub(r"llm-zephyr:~\$.*$", "", cleaned_boot, flags=re.S).rstrip("\n")
-    boot_dur = boot_events[-1][0] if boot_events else 0.05
+    cleaned_boot = re.sub(r"zllm:~\$.*$", "", cleaned_boot, flags=re.S).rstrip("\n")
 
-    write_paced(master_fd, b"llm start\n")
-    start_events, start_txt = read_until_prompt(master_fd, b"llm-zephyr:~$ ", timeout_s=20.0)
+    write_paced(master_fd, b"model load\n")
+    load_events, load_txt = read_until_prompt(master_fd, b"zllm:~$ ", timeout_s=20.0)
+    load_dur = load_events[-1][0] if load_events else 0.1
 
-    combined_boot = [(0.02, cleaned_boot + "\n\nllm-zephyr:~$ llm start\n")]
-    for t, s in start_events:
-        combined_boot.append((boot_dur + 0.05 + t, s))
+    write_paced(master_fd, b"chat\n")
+    chat_events, chat_txt = read_until_prompt(master_fd, b"you> ", timeout_s=15.0)
+
+    combined_boot = [(0.02, cleaned_boot + "\n\nzllm:~$ model load\n")]
+    for t, s in load_events:
+        combined_boot.append((0.05 + t, s))
+    chat_off = 0.05 + load_dur + 0.04
+    combined_boot.append((chat_off, "chat\n"))
+    for t, s in chat_events:
+        combined_boot.append((chat_off + t, s))
 
     rounds.append({
         "label": "Model Load",
-        "cmd": "llm start",
+        "cmd": "model load",
         "events": combined_boot,
         "duration": combined_boot[-1][0] if combined_boot else 0.2,
         "tps": None,
         "pp_tps": None,
-        "raw": cleaned_boot + "\n" + strip_ansi(start_txt),
+        "raw": cleaned_boot + "\n" + strip_ansi(load_txt) + "\n" + strip_ansi(chat_txt),
     })
-    print(f"  [zephyr] Model Load: {rounds[-1]['duration']:.2f}s")
+    print(f"  [zephyr] Model Load + chat REPL: {rounds[-1]['duration']:.2f}s")
 
     for label, prompt in PROMPTS:
         time.sleep(0.25)
-        cmd_str = f'llm chat "{prompt}"'
-        write_paced(master_fd, (cmd_str + "\n").encode("utf-8"))
-        events, raw = read_until_prompt(master_fd, b"llm-zephyr:~$ ", timeout_s=35.0)
+        write_paced(master_fd, (prompt + "\n").encode("utf-8"))
+        events, raw = read_until_prompt(master_fd, b"you> ", timeout_s=35.0)
         clean = strip_ansi(raw)
         tps = parse_gen_tps(clean)
         pp_tps = parse_prompt_tps(clean)
         dur = events[-1][0] if events else 0.1
         rounds.append({
             "label": label,
-            "cmd": cmd_str,
+            "cmd": prompt,
             "events": events,
             "duration": dur,
             "tps": tps,
@@ -146,28 +151,40 @@ def capture_zephyr():
 
 
 def capture_llama_hvf():
-    print("[capture] Starting 4 vCPU ARM64 Debian Linux HVF (llama-cli b12843)...")
+    print("[capture] Starting 4 vCPU ARM64 Debian Linux HVF (llama-cli)...")
     master_fd, slave_fd = pty.openpty()
+    linux_disk = os.environ.get("LINUX_DISK")
     cmd = [os.path.join(ROOT, "scripts/run_linux_hvf.sh")]
+    if linux_disk:
+        cmd.append(linux_disk)
     proc = subprocess.Popen(cmd, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)
     os.close(slave_fd)
 
-    # Wait for Linux HVF VM to finish booting to root shell before starting Turn 0
-    read_until_prompt(master_fd, b"linux-hvf:~# ", timeout_s=60.0)
-    os.write(master_fd, b"dmesg -n 1\n")
+    # Wait for Debian HVF root shell (autologin directly to root prompt)
+    t0 = time.monotonic()
+    buf = bytearray()
+    while time.monotonic() - t0 < 60.0:
+        r, _, _ = select.select([master_fd], [], [], 0.1)
+        if master_fd in r:
+            chunk = os.read(master_fd, 4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if b"linux-hvf:~# " in buf or b"root@localhost:~# " in buf:
+                break
+    os.write(master_fd, b"dmesg -n 1; export PS1='linux-hvf:~# '\n")
     read_until_prompt(master_fd, b"linux-hvf:~# ", timeout_s=10.0)
     time.sleep(0.4)
 
     llama_cmd = (
         "/opt/llama/llama-cli -m /opt/models/Qwen3-0.6B-Q8_0.gguf "
-        "-ngl 0 -t 4 --temp 0 --top-k 1 --repeat-penalty 1.0 -n 128 -rea off --simple-io --no-display-prompt"
+        "-t 4 --temp 0 --top-k 1 --repeat-penalty 1.0 -n 128 -rea off --simple-io --no-display-prompt"
     )
     os.write(master_fd, (llama_cmd + "\n").encode("utf-8"))
     boot_events, boot_txt = read_until_prompt(master_fd, b"\n> ", timeout_s=40.0)
     boot_dur = boot_events[-1][0] if boot_events else 1.0
 
-    # Prefix the command cleanly
-    combined_boot = [(0.0, "linux-hvf:~# llama-cli -m Qwen3-0.6B-Q8_0.gguf -ngl 0 -t 4\n")]
+    combined_boot = [(0.0, "linux-hvf:~# llama-cli -m Qwen3-0.6B-Q8_0.gguf -t 4\n")]
     for t, s in boot_events:
         combined_boot.append((t, s))
 
@@ -294,15 +311,23 @@ def clean_round_chunk(chunk_txt, side, item):
     chunk_txt = re.sub(r"^\n*(?:\[[0-9;]*m)?", "", chunk_txt)
     if item["idx"] == 0:
         if side == "z":
-            chunk_txt = chunk_txt.replace("llm start\nllm start", "llm start")
-            chunk_txt = re.sub(r"\n?llm-zephyr:~\$[^\n]*$", "", chunk_txt)
+            chunk_txt = chunk_txt.replace("model load\nmodel load", "model load")
+            chunk_txt = chunk_txt.replace("chat\nchat", "chat")
+            chunk_txt = re.sub(r"\n?you>\s*$", "", chunk_txt)
         else:
             lines = chunk_txt.split("\n")
             filtered = []
+            skip_cmd_wrap = False
             for ln in lines:
-                if ln.startswith("/opt/llama/llama-cli "):
+                if "/opt/llama/llama-cli " in ln:
+                    skip_cmd_wrap = True
                     continue
-                if ln.strip().startswith(("available commands:", "/exit", "/regen", "/clear", "/read", "/glob")):
+                if skip_cmd_wrap:
+                    if ln.strip().startswith(("Loading model", "build", "▄", "█", "▀")):
+                        skip_cmd_wrap = False
+                    else:
+                        continue
+                if ln.strip().startswith(("warning:", "available commands:", "/exit", "/regen", "/clear", "/read", "/glob")):
                     continue
                 filtered.append(ln)
             chunk_txt = "\n".join(filtered)
@@ -317,7 +342,7 @@ def clean_round_chunk(chunk_txt, side, item):
             if cmd in lines_c[0]:
                 chunk_txt = lines_c[1] if len(lines_c) > 1 else ""
         if side == "z":
-            chunk_txt = re.sub(r"\n?llm-zephyr:~\$[^\n]*$", "", chunk_txt)
+            chunk_txt = re.sub(r"\n?you>\s*$", "", chunk_txt)
         else:
             chunk_txt = re.sub(r"\n>[^\n]*$", "", chunk_txt)
     return chunk_txt.strip("\n")
@@ -331,7 +356,7 @@ def text_up_to(rounds_tl, side, t):
         local_t = t - item["t_start"]
         if item["idx"] > 0:
             if side == "z":
-                parts.append(f"\nllm-zephyr:~$ {item['z_cmd']}")
+                parts.append(f"\nyou> {item['z_cmd']}")
             else:
                 parts.append(f"\n> {item['l_cmd']}")
         evs = item[f"{side}_events"]
@@ -348,7 +373,7 @@ def text_up_to(rounds_tl, side, t):
 
 
 def is_logo_line(ln):
-    return ("█" in ln or "▀" in ln or "▄" in ln) and not ln.startswith("llm-zephyr")
+    return ("█" in ln or "▀" in ln or "▄" in ln) and not ln.startswith(("zllm:~$", "you>"))
 
 
 def render_video(z_rounds, l_rounds):
@@ -375,7 +400,6 @@ def render_video(z_rounds, l_rounds):
     ]
     ff = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
-    # Pure, spacious dual macOS Terminal windows — NO top banner, NO bottom text bar
     margin = 20
     gap = 18
     pane_w = (W - margin * 2 - gap) // 2
@@ -393,7 +417,6 @@ def render_video(z_rounds, l_rounds):
 
     for fidx in range(n_frames):
         t = fidx / FPS
-        # Subtle dark macOS backdrop
         img = Image.new("RGB", (W, H), (10, 12, 16))
         draw = ImageDraw.Draw(img)
 
@@ -404,10 +427,9 @@ def render_video(z_rounds, l_rounds):
                 break
 
         for side, px, title, accent in [
-            ("z", left_x, "Zephyr RTOS  ·  ARM64 HVF (4 vCPU)", (74, 222, 128)),
+            ("z", left_x, "zLLM on Zephyr RTOS  ·  ARM64 HVF (4 vCPU)", (74, 222, 128)),
             ("l", right_x, "Debian Linux llama.cpp  ·  ARM64 HVF (4 vCPU)", (192, 132, 252)),
         ]:
-            # Native macOS terminal window body
             draw.rounded_rectangle(
                 [px, pane_y, px + pane_w, pane_y + pane_h],
                 radius=12,
@@ -415,7 +437,6 @@ def render_video(z_rounds, l_rounds):
                 outline=(52, 57, 66),
                 width=1,
             )
-            # macOS title bar
             draw.rounded_rectangle(
                 [px + 1, pane_y + 1, px + pane_w - 1, pane_y + title_h],
                 radius=11,
@@ -431,16 +452,13 @@ def render_video(z_rounds, l_rounds):
                 width=1,
             )
 
-            # macOS traffic-light buttons
             ty_dot = pane_y + 15
             for idx_dot, dcol in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
                 dx = px + 16 + idx_dot * 20
                 draw.ellipse([dx, ty_dot, dx + 12, ty_dot + 12], fill=dcol)
 
-            # Window title
             draw.text((px + 84, pane_y + 11), title, font=font_hdr, fill=(224, 229, 236))
 
-            # Minimal live TPS pill on right edge of title bar
             el = max(0.0, t - cur["t_start"])
             dur = cur[f"{side}_dur"]
             tps = cur[f"{side}_tps"]
@@ -457,7 +475,6 @@ def render_video(z_rounds, l_rounds):
                 tw = draw.textlength(pill, font=font_badge)
                 draw.text((px + pane_w - tw - 18, pane_y + 12), pill, font=font_badge, fill=pcol)
 
-            # Terminal body text
             txt = text_up_to(timeline, side, t)
             lines = wrap_terminal_lines(txt, max_cols)
             vis = lines[-max_lines:] if len(lines) > max_lines else lines
@@ -465,8 +482,8 @@ def render_video(z_rounds, l_rounds):
             for ln in vis:
                 if is_logo_line(ln):
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, accent, char_w)
-                elif ln.startswith("llm-zephyr:~$ llm chat \""):
-                    prefix = "llm-zephyr:~$ llm chat "
+                elif ln.startswith("you> "):
+                    prefix = "you> "
                     rest = ln[len(prefix) :]
                     draw_mixed_line(draw, px + 20, ty, prefix, font_mono, font_cjk, (103, 182, 255), char_w)
                     draw_mixed_line(draw, px + 20 + len(prefix) * char_w, ty, rest, font_mono, font_cjk, (255, 226, 138), char_w)
@@ -475,11 +492,11 @@ def render_video(z_rounds, l_rounds):
                     rest = ln[len(prefix) :]
                     draw_mixed_line(draw, px + 20, ty, prefix, font_mono, font_cjk, (103, 182, 255), char_w)
                     draw_mixed_line(draw, px + 20 + len(prefix) * char_w, ty, rest, font_mono, font_cjk, (255, 226, 138), char_w)
-                elif ln.startswith("llm-zephyr:~$") or ln.startswith("linux-hvf:~#"):
+                elif ln.startswith("zllm:~$") or ln.startswith("linux-hvf:~#"):
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, (103, 182, 255), char_w)
                 elif ln.startswith("[ Prompt:"):
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, accent, char_w)
-                elif ln.startswith(("os      :", "model   :", "ready   :", "commands:", "build ", "model ", "ftype ", "modalities ")):
+                elif ln.startswith(("os      :", "model   :", "Entering interactive", "commands:", "build ", "model ", "ftype ", "modalities ")):
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, (152, 160, 174), char_w)
                 else:
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, (236, 240, 246), char_w)
@@ -501,9 +518,22 @@ def render_video(z_rounds, l_rounds):
         raise RuntimeError(f"ffmpeg failed ({rc}): {err}")
     print(f"[render] Done: {OUT_MP4} ({os.path.getsize(OUT_MP4) / (1024 * 1024):.2f} MiB)")
 
+    os.makedirs(os.path.dirname(OUT_GIF), exist_ok=True)
+    palette = os.path.join(SCRATCH, "demo_palette.png")
+    subprocess.run([
+        "/opt/homebrew/bin/ffmpeg", "-y", "-i", OUT_MP4,
+        "-vf", "fps=12,scale=1280:-1:flags=lanczos,palettegen=max_colors=96:stats_mode=diff",
+        palette,
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    subprocess.run([
+        "/opt/homebrew/bin/ffmpeg", "-y", "-i", OUT_MP4, "-i", palette,
+        "-lavfi", "fps=12,scale=1280:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3",
+        OUT_GIF,
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    print(f"[render] Done: {OUT_GIF} ({os.path.getsize(OUT_GIF) / (1024 * 1024):.2f} MiB)")
+
 
 def main():
-    import sys
     os.makedirs(SCRATCH, exist_ok=True)
     z_path = os.path.join(SCRATCH, "zephyr_capture.json")
     l_path = os.path.join(SCRATCH, "llama_capture.json")

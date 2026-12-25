@@ -1,5 +1,14 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * AArch64 SME2 batched prefill kernels for Q8_0 v2 packed weights.
+ */
+
+#include <zephyr/toolchain.h>
+#include <zephyr/linker/sections.h>
+
+_ASM_FILE_PROLOGUE
 	.arch armv9.2-a+sme2
-	.text
 
 .macro ENABLE_SMEN reg, field
 	mrs	\reg, cpacr_el1
@@ -12,15 +21,14 @@
 99:
 .endm
 
-	.global sme_enable_arm64
-	.type sme_enable_arm64, %function
-	.p2align 4
-sme_enable_arm64:
+GTEXT(sme_enable_arm64)
+SECTION_FUNC(TEXT, sme_enable_arm64)
 	mrs	x1, id_aa64pfr1_el1
 	ubfx	x1, x1, #24, #4
 	cmp	x1, #2
 	b.lo	.Lsme_unavailable
 	mrs	x1, s3_0_c0_c4_5		/* ID_AA64SMFR0_EL1 */
+	tbz	x1, #32, .Lsme_unavailable	/* F32F32 required for FP32 ZA accumulators */
 	ubfx	x1, x1, #36, #4
 	cmp	x1, #15
 	b.ne	.Lsme_unavailable
@@ -73,10 +81,13 @@ sme_enable_arm64:
  * their four independent FP32 accumulators. Store [pair group][token][4].
  * The caller limits each call to 32 rows to bound the interrupt-masked region.
  */
-	.global matmul_q8_0_sme_arm64
-	.type matmul_q8_0_sme_arm64, %function
-	.p2align 4
-matmul_q8_0_sme_arm64:
+GTEXT(matmul_q8_0_sme_arm64)
+SECTION_FUNC(TEXT, matmul_q8_0_sme_arm64)
+	lsr	x7, x3, #7
+	cbz	x7, .Lsme_early_ret
+	cbz	x4, .Lsme_early_ret
+	tst	x4, #7
+	b.ne	.Lsme_early_ret
 	stp	d8, d9, [sp, #-64]!
 	stp	d10, d11, [sp, #16]
 	stp	d12, d13, [sp, #32]
@@ -180,5 +191,6 @@ matmul_q8_0_sme_arm64:
 	ldp	d10, d11, [sp, #16]
 	ldp	d8, d9, [sp], #64
 	msr	daif, x5
+.Lsme_early_ret:
 	ret
 	.size matmul_q8_0_sme_arm64, .-matmul_q8_0_sme_arm64

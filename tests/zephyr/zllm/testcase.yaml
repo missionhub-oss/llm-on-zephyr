@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+common:
+  tags: zllm
+  timeout: 180
+
+tests:
+  zllm.arm64_cpu:
+    platform_allow:
+      - qemu_cortex_a53/qemu_cortex_a53/smp
+    extra_configs:
+      - CONFIG_LLM_RKNPU=n
+
+  zllm.x86_64_cpu:
+    platform_allow:
+      - qemu_x86_64
+    extra_configs:
+      - CONFIG_LLM_RKNPU=n
+
+  zllm.rk3588_rknpu:
+    build_only: true
+    platform_allow:
+      - rock_5b_plus/rk3588/smp
+    extra_configs:
+      - CONFIG_LLM_RKNPU=y
+      - CONFIG_LLM_RKNPU_IRQ=y

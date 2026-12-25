@@ -1,6 +1,6 @@
 source "Kconfig.zephyr"
 
-menu "LLM ARM64 Zephyr Engine"
+menu "zLLM Engine"
 
 config LLM_HVF
 	bool "Use macOS Hypervisor.framework boot support"
@@ -71,22 +71,26 @@ config LLM_PREFILL_BATCH
 config LLM_MODEL_PHYS_ADDR
 	hex "Physical address where .asmbin weights are preloaded" if !LLM_RK3588
 	default $(dt_nodelabel_reg_addr_hex,llm_model) if LLM_RK3588
-	default 0x90000000
+	default 0x90000000 if BOARD_QEMU_CORTEX_A53
+	default 0x0
 
 config LLM_MODEL_MAX_SIZE
 	hex "Maximum reserved size of model region" if !LLM_RK3588
 	default $(dt_nodelabel_reg_size_hex,llm_model) if LLM_RK3588
-	default 0x30000000
+	default 0x30000000 if BOARD_QEMU_CORTEX_A53
+	default 0x0
 
 config LLM_ARENA_PHYS_ADDR
 	hex "Physical address of KV-cache and scratch arena" if !LLM_RK3588
 	default $(dt_nodelabel_reg_addr_hex,llm_arena) if LLM_RK3588
-	default 0x48000000
+	default 0x48000000 if BOARD_QEMU_CORTEX_A53
+	default 0x0
 
 config LLM_ARENA_MAX_SIZE
 	hex "Maximum reserved size of arena region" if !LLM_RK3588
 	default $(dt_nodelabel_reg_size_hex,llm_arena) if LLM_RK3588
-	default 0x48000000
+	default 0x48000000 if BOARD_QEMU_CORTEX_A53
+	default 0x0
 
 config LLM_DEFAULT_CTX
 	int "Default maximum KV-cache context length"
@@ -100,21 +104,6 @@ config LLM_AUTO_BENCH
 	bool "Run benchmark automatically at boot and power off"
 	default n
 
-config LLM_SELFTEST
-	bool "Include built-in CPU and RKNPU operator self-tests"
-	default y
-	help
-	  Build the zllm test shell command covering ARM64 NEON/Q8/W4 kernels,
-	  tokenizer/mini-transformer parity, and RK3588 RKNPU2 operators.
-
-config LLM_AUTO_SELFTEST
-	bool "Run operator self-tests automatically at boot and power off"
-	depends on LLM_SELFTEST
-	default n
-	help
-	  Execute built-in operator self-tests immediately at boot and power
-	  off via PSCI for unattended QEMU and CI verification.
-
 config LLM_SME_PREFILL
 	bool "Use SME2 for batched prefill when supported"
 	depends on !LLM_RK3588
@@ -123,5 +112,67 @@ config LLM_SME_PREFILL
 config LLM_BENCH_TOKENS
 	int "Number of generated tokens in auto-benchmark"
 	default 64
+
+config ZLLM_MULTI_MODEL
+	bool "Enable multi-model loader (.asmbin v1-v4, GGUF) and unified CPU/NPU graph"
+	default y
+	help
+	  Build 3-zone arena management, 18 quantization formats, zero-copy
+	  GGUF v2/v3 parser, .asmbin v1-v4 loader, and unified CPU/RKNPU2 ops
+	  covering Qwen3, Qwen3.5, Qwen4, Llama, Mistral, Gemma, MiniCPM, Phi,
+	  and Ternary/Bonsai architectures.
+
+config ZLLM_RUNTIME
+	bool "Enable multi-family chat templates, effort budget, ctxshift, and TLG1 telemetry"
+	default y
+	help
+	  Build multi-family chat formatters, thinking effort budget control,
+	  Unicode pretok cache, inverse-RoPE context shift, and TLG1 ring log.
+
+config ZLLM_SPEC_V2
+	bool "Enable unified speculative decoding (PLD/MTP/Tree/Mind-Git)"
+	default y
+	help
+	  Build PLD, MTP, Fast-W4, and Tree drafters, lossless greedy and
+	  integer-mass stochastic verifiers, Active-Prefix Mind-Git rollback,
+	  1/64 Hardware Judge, and online ABBA schedule tuner.
+
+config ZLLM_TRAIN
+	bool "Enable on-device Mini-GPT trainer and 80x24 UTF-8 Braille TUI"
+	default y
+	help
+	  Build pure-C11/NEON Mini-GPT forward/backward/AdamW trainer with
+	  optional RK3588 RKNPU2 GEMM acceleration, .gptckpt checkpoints, and
+	  80x24 Braille TUI loss curve.
+
+config ZLLM_SURGEON
+	bool "Enable ARM64/x86-64 Kernel Fault Surgeon verifier and demo"
+	default y
+	help
+	  Build ARM64 ESR_EL1/dmesg fault parser, mandatory HALT_FOR_DUMP
+	  policy gate, A64 pure-ALU allowlist verifier, and dry-run simulator.
+
+config ZLLM_JEV
+	bool "Enable zero-float JEV1 INT8 recurrent guard"
+	default y
+	help
+	  Build zero-float (-mgeneral-regs-only) 21,280 B JEV1 INT8 recurrent
+	  neural guard with lock-free double-buffered atomic weight hot-swap.
+
+config ZLLM_SANDBOX
+	bool "Enable Tiny-C sandbox VM, 16-slot RAM-FS, themes, canvas, and agent"
+	default y
+	help
+	  Build Zephyr-hosted Tiny-C compiler and bounds-checked 8-byte
+	  bytecode VM, 16-slot atomic RAM-FS (sysmon/cube3d/arkanoid + fault
+	  self-heal demos), 6 live themes, ANSI TrueColor canvas, and agent
+	  tool harness.
+
+config ZLLM_HYPERVISOR_SHELL
+	bool "Expose hypervisor VM control, fault injection, and mailbox shell commands"
+	default n
+	help
+	  Register the optional 'vm' shell command group for ZVisor guest
+	  coordination, fault injection, and inter-VM mailbox inspection.
 
 endmenu
