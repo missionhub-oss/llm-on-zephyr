@@ -1,4 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 binary telemetry ring definitions.
+ * Interoperates with the TLG1 telemetry header format originated by
+ * alesha-pro/llm.asm (see NOTICE).
+ */
 
 #ifndef ZLLM_TLOG_H
 #define ZLLM_TLOG_H

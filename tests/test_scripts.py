@@ -13,8 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 
 
-def load_module(name: str):
-    path = SCRIPTS_DIR / f"{name}.py"
+def load_module(rel_path: str):
+    path = SCRIPTS_DIR / f"{rel_path}.py"
+    name = path.stem
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
@@ -22,10 +23,10 @@ def load_module(name: str):
     return mod
 
 
-check_decode = load_module("check_decode")
-check_npu_profile = load_module("check_npu_profile")
-analyze_pipeline_trace = load_module("analyze_pipeline_trace")
-run_qemu_ci = load_module("run_qemu_ci")
+check_decode = load_module("profile/check_decode")
+check_npu_profile = load_module("profile/check_npu_profile")
+analyze_pipeline_trace = load_module("profile/analyze_pipeline_trace")
+run_qemu_ci = load_module("qemu/run_qemu_ci")
 
 
 class TestCheckDecode(unittest.TestCase):

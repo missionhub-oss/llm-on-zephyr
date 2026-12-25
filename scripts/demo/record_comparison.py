@@ -9,9 +9,9 @@ import sys
 import time
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRATCH = os.environ.get("ZLLM_RECORD_SCRATCH", os.path.join(ROOT, "scratch"))
-OUT_MP4 = os.path.join(ROOT, "demo_zephyr_vs_llama_4core.mp4")
+OUT_MP4 = os.path.join(ROOT, "assets", "demo_zephyr_vs_llama_4core.mp4")
 OUT_GIF = os.path.join(ROOT, "assets", "demo.gif")
 
 PROMPTS = [
@@ -82,7 +82,7 @@ def capture_zephyr():
     elf_path = os.environ.get("ZLLM_ELF", os.path.join(ROOT, "build-4t/zephyr/zephyr.elf"))
     model_path = os.environ.get("ZLLM_MODEL", os.path.join(ROOT, "models/qwen3-0.6b-q8_0.asmbin"))
     master_fd, slave_fd = pty.openpty()
-    cmd = [os.path.join(ROOT, "scripts/run_hvf.sh"), elf_path, "4", model_path]
+    cmd = [os.path.join(ROOT, "scripts/qemu/run_hvf.sh"), elf_path, "4", model_path]
     proc = subprocess.Popen(cmd, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)
     os.close(slave_fd)
 
@@ -154,7 +154,7 @@ def capture_llama_hvf():
     print("[capture] Starting 4 vCPU ARM64 Debian Linux HVF (llama-cli)...")
     master_fd, slave_fd = pty.openpty()
     linux_disk = os.environ.get("LINUX_DISK")
-    cmd = [os.path.join(ROOT, "scripts/run_linux_hvf.sh")]
+    cmd = [os.path.join(ROOT, "scripts/qemu/run_linux_hvf.sh")]
     if linux_disk:
         cmd.append(linux_disk)
     proc = subprocess.Popen(cmd, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)

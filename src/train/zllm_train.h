@@ -1,4 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 Mini-GPT trainer definitions.
+ * Interoperates with the .gptckpt (AGPT/TRNS) checkpoint header format
+ * originated by alesha-pro/llm.asm (see NOTICE).
+ */
 
 #ifndef ZLLM_TRAIN_H
 #define ZLLM_TRAIN_H

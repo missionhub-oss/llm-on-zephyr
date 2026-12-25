@@ -1,4 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 quantization format definitions.
+ * Interoperates with GGML quantization formats and .asmbin v1-v4 layouts
+ * originated by alesha-pro/llm.asm (see NOTICE).
+ */
 
 #ifndef ZLLM_QUANT_H
 #define ZLLM_QUANT_H

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 ELF="${1:-$ROOT_DIR/build/zephyr/zephyr.elf}"
 SMP_ARG="${2:-}"
 MODEL="${3:-$ROOT_DIR/models/qwen3-0.6b-q8_0.asmbin}"

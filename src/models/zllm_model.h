@@ -1,4 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 multi-model loader definitions.
+ * Interoperates with the .asmbin v1-v4 container format originated by
+ * alesha-pro/llm.asm (see NOTICE) and the GGUF v2/v3 format.
+ */
 
 #ifndef ZLLM_MODEL_H
 #define ZLLM_MODEL_H

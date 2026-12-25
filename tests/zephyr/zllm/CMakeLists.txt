@@ -12,7 +12,7 @@ target_include_directories(app PRIVATE
   "${ZLLM_ROOT}/src/arch"
   "${ZLLM_ROOT}/src/arch/arm64"
   "${ZLLM_ROOT}/src/arch/x86_64"
-  "${ZLLM_ROOT}/src/soc/rk3588"
+  "${ZLLM_ROOT}/src/socs/rk3588"
   "${ZLLM_ROOT}/src/drivers/npu/rknpu"
   "${ZLLM_ROOT}/src/boards/qemu_cortex_a53"
   "${ZLLM_ROOT}/src/runtime"
@@ -45,7 +45,7 @@ endif()
 target_compile_options(app PRIVATE -O3)
 
 target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE
-  "${ZLLM_ROOT}/src/soc/rk3588/rk3588.c"
+  "${ZLLM_ROOT}/src/socs/rk3588/rk3588.c"
 )
 target_sources_ifdef(CONFIG_LLM_DECODE_EXPERIMENTS app PRIVATE
   "${ZLLM_ROOT}/src/arch/arm64/w4.c"

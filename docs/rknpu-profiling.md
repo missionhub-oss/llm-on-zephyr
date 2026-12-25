@@ -45,10 +45,10 @@ python3 -m tools.rknpu_profile analyze serial.log \
 
 Logs containing only `zllm npu trace summary` output (without `dump` records) are also supported for summary analysis, A/B comparison, and regression gating.
 
-The existing `scripts/analyze_pipeline_trace.py` CLI remains available as a compatible entrypoint:
+The existing `scripts/profile/analyze_pipeline_trace.py` CLI remains available as a compatible entrypoint:
 
 ```bash
-python3 scripts/analyze_pipeline_trace.py serial.log --chrome-out trace.json --html-out timeline.html
+python3 scripts/profile/analyze_pipeline_trace.py serial.log --chrome-out trace.json --html-out timeline.html
 ```
 
 ## A/B Comparison

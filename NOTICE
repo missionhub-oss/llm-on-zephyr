@@ -1,0 +1,24 @@
+zLLM
+Copyright (c) 2026 MissionHub Open Source Contributors
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-Party Format & Specification Attribution
+----------------------------------------------
+
+All C11, AArch64 assembly, x86-64, RK3588 RKNPU2 driver, and Zephyr RTOS
+source files in this repository are independent clean-room implementations
+written for Zephyr RTOS; no source code is copied from alesha-pro/llm.asm.
+
+For binary interoperability, zLLM implements compatible parsers and runtime
+formats for the following specifications originated by alesha-pro/llm.asm
+(https://github.com/alesha-pro/llm.asm, Copyright (c) 2026 Alexey Fateev
+(alesha-pro) and contributors — originally published under the MIT License
+through commit c875cf61e4f0c1d7412b1ddcde59f19bfbebbcea and later under
+LicenseRef-MITNC-1.0):
+
+  - .asmbin v1-v4 weight container headers and quantized row layouts
+  - TLG1 binary telemetry ring header layout
+  - .gptckpt (AGPT / TRNS) Mini-GPT checkpoint header layout
+  - JEV1 21,280-byte fixed-point INT8 recurrent guard weight ABI
+  - Tiny-C 41-opcode 8-byte sandbox bytecode instruction set

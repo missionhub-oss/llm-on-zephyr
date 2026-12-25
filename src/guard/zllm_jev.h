@@ -1,4 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 integer-only recurrent security guard.
+ * Interoperates with the JEV1 21,280-byte binary weight ABI originated by
+ * alesha-pro/llm.asm (see NOTICE).
+ */
 
 #ifndef ZLLM_JEV_H
 #define ZLLM_JEV_H

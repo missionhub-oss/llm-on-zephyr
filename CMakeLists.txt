@@ -18,7 +18,7 @@ target_include_directories(app PRIVATE
   src/arch
   src/arch/arm64
   src/arch/x86_64
-  src/soc/rk3588
+  src/socs/rk3588
   src/drivers/npu/rknpu
   src/boards/qemu_cortex_a53
   src/runtime
@@ -59,11 +59,11 @@ endif()
 target_compile_options(app PRIVATE -O3)
 
 target_sources_ifdef(CONFIG_LLM_SME_PREFILL app PRIVATE src/arch/arm64/sme_arm64.S)
-target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/soc/rk3588/rk3588.c)
+target_sources_ifdef(CONFIG_LLM_RK3588 app PRIVATE src/socs/rk3588/rk3588.c)
 target_sources_ifdef(CONFIG_LLM_DECODE_EXPERIMENTS app PRIVATE
   src/arch/arm64/w4.c
   src/core/spec.c
-  src/soc/rk3588/rk_perf.c
+  src/socs/rk3588/rk_perf.c
   src/core/exact_head.c
 )
 if(CONFIG_LLM_BLOCK_DOT AND CONFIG_LLM_DECODE_EXPERIMENTS AND CONFIG_ARM64)
