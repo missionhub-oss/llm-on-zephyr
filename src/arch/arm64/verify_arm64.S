@@ -1,4 +1,6 @@
 /*
+ * Copyright (c) 2026 Process Mission
+ *
  * SPDX-License-Identifier: Apache-2.0
  *
  * AArch64 NEON + DotProd batched verification kernel (8 rows x 4 tokens).

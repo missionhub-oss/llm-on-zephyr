@@ -1,4 +1,6 @@
 /*
+ * Copyright (c) 2026 Process Mission
+ *
  * SPDX-License-Identifier: Apache-2.0
  *
  * AArch64 SME2 batched prefill kernels for Q8_0 v2 packed weights.
