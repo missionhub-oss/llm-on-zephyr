@@ -269,6 +269,9 @@ def wrap_terminal_lines(text, max_cols):
 
 
 def draw_mixed_line(draw, x, y, line, font_mono, font_cjk, fill, char_w):
+    if not any(is_wide_char(ch) for ch in line):
+        draw.text((x, y), line, font=font_mono, fill=fill)
+        return
     cx = x
     for ch in line:
         if is_wide_char(ch):
@@ -375,7 +378,26 @@ def text_up_to(rounds_tl, side, t):
 
 
 def is_logo_line(ln):
-    return ("█" in ln or "▀" in ln or "▄" in ln) and not ln.startswith(("uart:~$", "you>"))
+    return any(ch in ln for ch in "█▀▄╗║╔╝═╚") and not ln.startswith(("uart:~$", "you>"))
+
+
+def draw_logo_line(draw, x, y, line, font_mono, accent, char_w, line_h):
+    shadow = (max(0, accent[0] // 2), max(0, int(accent[1] * 0.65)), max(0, int(accent[2] * 0.72)))
+    cx = x
+    w_px = int(round(char_w))
+    for ch in line:
+        ix = int(round(cx))
+        if ch == "█":
+            draw.rectangle([ix, y, ix + w_px - 1, y + line_h - 1], fill=accent)
+        elif ch == "▀":
+            draw.rectangle([ix, y, ix + w_px - 1, y + line_h // 2], fill=accent)
+        elif ch == "▄":
+            draw.rectangle([ix, y + line_h // 2, ix + w_px - 1, y + line_h - 1], fill=accent)
+        elif ch in "╗║╔╝═╚":
+            draw.text((ix, y), ch, font=font_mono, fill=shadow)
+        elif ch != " ":
+            draw.text((ix, y), ch, font=font_mono, fill=accent)
+        cx += char_w
 
 
 def render_video(z_rounds, l_rounds):
@@ -483,7 +505,7 @@ def render_video(z_rounds, l_rounds):
             ty = pane_y + title_h + 16
             for ln in vis:
                 if is_logo_line(ln):
-                    draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, accent, char_w)
+                    draw_logo_line(draw, px + 20, ty, ln, font_mono, accent, char_w, line_h)
                 elif ln.startswith("you> "):
                     prefix = "you> "
                     rest = ln[len(prefix) :]
