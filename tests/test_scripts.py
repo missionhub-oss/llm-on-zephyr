@@ -147,27 +147,39 @@ class TestAnalyzePipelineTrace(unittest.TestCase):
 
 
 class TestRunQemuCi(unittest.TestCase):
-    def test_verify_output_accepts_full_npu_pass(self):
-        lines = [f"[zllm-test] PASS {name}" for name in run_qemu_ci.REQUIRED_NPU_TESTS]
-        lines.extend([
-            "[zllm-test] SUMMARY passed=16 failed=0 skipped=0",
-            "ZLLM_SELFTEST_PASS",
-        ])
-        run_qemu_ci.verify_output("\n".join(lines), expect_passed=16, require_npu=True)
+    def test_verify_output_accepts_full_npu_and_subsystems_pass(self):
+        lines = [
+            "SUITE PASS - 100.00% [zllm_cpu_operators]: pass = 6, fail = 0, skip = 0, total = 6",
+            "SUITE PASS - 100.00% [zllm_rknpu_operators]: pass = 9, fail = 0, skip = 0, total = 9",
+            "SUITE PASS - 100.00% [zllm_subsystems]: pass = 9, fail = 0, skip = 0, total = 9",
+        ]
+        lines.extend(
+            f" - PASS - [zllm_rknpu_operators.{name}] duration = 0.010 seconds"
+            for name in run_qemu_ci.REQUIRED_NPU_TESTS
+        )
+        lines.extend(
+            f" - PASS - [zllm_subsystems.{name}] duration = 0.010 seconds"
+            for name in run_qemu_ci.REQUIRED_SUBSYSTEM_TESTS
+        )
+        lines.append("PROJECT EXECUTION SUCCESSFUL")
+        run_qemu_ci.verify_output("\n".join(lines), expect_passed=24, require_npu=True)
 
     def test_verify_output_rejects_missing_npu_case(self):
         output = "\n".join([
-            "[zllm-test] PASS cpu_rmsnorm",
-            "[zllm-test] SUMMARY passed=16 failed=0 skipped=0",
-            "ZLLM_SELFTEST_PASS",
+            "SUITE PASS - 100.00% [zllm_cpu_operators]: pass = 6, fail = 0, skip = 0, total = 6",
+            " - PASS - [zllm_cpu_operators.test_cpu_rmsnorm] duration = 0.004 seconds",
+            "PROJECT EXECUTION SUCCESSFUL",
         ])
         with self.assertRaisesRegex(RuntimeError, "Missing required NPU"):
-            run_qemu_ci.verify_output(output, expect_passed=16, require_npu=True)
+            run_qemu_ci.verify_output(output, expect_passed=6, require_npu=True, require_subsystems=False)
 
     def test_verify_output_rejects_fail_marker(self):
-        output = "[zllm-test] SUMMARY passed=15 failed=1 skipped=0\nZLLM_SELFTEST_FAIL\n"
-        with self.assertRaisesRegex(RuntimeError, "ZLLM_SELFTEST_FAIL"):
-            run_qemu_ci.verify_output(output, expect_passed=16, require_npu=False)
+        output = (
+            "SUITE FAIL -  50.00% [zllm_cpu_operators]: pass = 3, fail = 3, skip = 0, total = 6\n"
+            "PROJECT EXECUTION FAILED\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, "PROJECT EXECUTION FAILED"):
+            run_qemu_ci.verify_output(output, expect_passed=6, require_npu=False, require_subsystems=False)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include "zllm_selftest.h"
+#include <zephyr/ztest.h>
 
 #include <errno.h>
 #include <math.h>
@@ -14,6 +14,7 @@
 
 #include "llm_engine.h"
 #include "llm_sessions.h"
+#include "zllm_arena.h"
 #ifdef CONFIG_LLM_DECODE_EXPERIMENTS
 #include "w4.h"
 #endif
@@ -95,20 +96,6 @@ static float f16_bits_to_f32(uint16_t h)
 
 	memcpy(&out, &bits, sizeof(out));
 	return out;
-}
-
-static void record_result(struct zllm_selftest_summary *sum, const char *name, int rc)
-{
-	if (rc == 0) {
-		sum->passed++;
-		printf("[zllm-test] PASS %s\n", name);
-	} else if (rc == -ENOTSUP) {
-		sum->skipped++;
-		printf("[zllm-test] SKIP %s\n", name);
-	} else {
-		sum->failed++;
-		printf("[zllm-test] FAIL %s (rc=%d)\n", name, rc);
-	}
 }
 
 /* Shared scratch buffers in BSS (<= 160 KiB) so test threads use minimal stack. */
@@ -506,16 +493,19 @@ static uint64_t st_align64(uint64_t v)
 
 static int test_mini_transformer_and_tokenizer(void)
 {
-	/* Place synthetic model and arena inside CONFIG_LLM_ARENA_PHYS_ADDR (zero BSS). */
-	if (CONFIG_LLM_ARENA_MAX_SIZE < 32U * 1024U * 1024U) {
+	/* Place synthetic model and arena inside Zone B (works on both DT and fallback arenas). */
+	size_t zone_cap = zllm_arena_zone_capacity(ZLLM_ARENA_MODEL);
+	uint8_t *base = (uint8_t *)zllm_arena_zone_base(ZLLM_ARENA_MODEL);
+
+	if (!base || zone_cap < 11U * 1024U * 1024U) {
 		return -ENOTSUP;
 	}
+	zllm_arena_reset_model();
 
-	uint8_t *base = (uint8_t *)(uintptr_t)CONFIG_LLM_ARENA_PHYS_ADDR;
+	const uint64_t model_cap = 9U * 1024U * 1024U;
 	uint8_t *model_buf = base;
-	uint8_t *arena_buf = base + 16U * 1024U * 1024U;
-	const uint64_t model_cap = 16U * 1024U * 1024U;
-	const uint64_t arena_cap = 16U * 1024U * 1024U;
+	uint8_t *arena_buf = base + model_cap;
+	const uint64_t arena_cap = (uint64_t)(zone_cap - model_cap);
 
 	const uint32_t dim = 128U;
 	const uint32_t hidden = 128U;
@@ -981,7 +971,7 @@ static uint32_t npu_emit_int8_nc1hwc0_regcmd(uint64_t *dst, uint32_t in_phys,
 	dst[idx++] = RKNPU_CMD(TGT_CNA, REG_CNA_CVT_CON5, 0U);
 	dst[idx++] = RKNPU_CMD(TGT_CNA, REG_CNA_PAD_CON1, 0U);
 
-	dst[idx++] = RKNPU_CMD(TGT_CORE, REG_CORE_MISC_CFG, 0U);
+	dst[idx++] = RKNPU_CMD(TGT_CORE, REG_CORE_MISC_CFG, 0x1U);
 	dst[idx++] = RKNPU_CMD(TGT_CORE, REG_CORE_DATAOUT_SIZE_0, (ST_NPU_INT8_M - 1U) << 16);
 	dst[idx++] = RKNPU_CMD(TGT_CORE, REG_CORE_DATAOUT_SIZE_1, ST_NPU_INT8_N - 1U);
 	dst[idx++] = RKNPU_CMD(TGT_CORE, REG_CORE_CLIP_TRUNCATE, 0U);
@@ -1077,6 +1067,9 @@ static uint32_t npu_emit_fp16_nc1hwc0_regcmd(uint64_t *dst, uint32_t in_phys,
 	}
 	uint32_t fmt = (output_precision << 29) | (2U << 26) | 2U;
 	uint32_t scale = 1U | (output_precision == 2U ? (1U << 16) : 0U);
+	uint32_t ow_cfg = (output_precision == 2U) ? 0x125U : 0x36eU;
+	uint32_t surf_add = (output_precision == 2U) ? ((ST_NPU_FP16_M * 2U) << 4)
+						     : ((ST_NPU_FP16_M * 4U) << 4);
 
 	for (uint32_t i = 0U; i < idx; ++i) {
 		if ((uint32_t)(dst[i] >> 48) == TGT_DPU &&
@@ -1085,6 +1078,12 @@ static uint32_t npu_emit_fp16_nc1hwc0_regcmd(uint64_t *dst, uint32_t in_phys,
 		} else if ((uint32_t)(dst[i] >> 48) == TGT_DPU &&
 			   (uint32_t)(dst[i] & 0xffffU) == REG_DPU_OUT_CVT_SCALE) {
 			dst[i] = RKNPU_CMD(TGT_DPU, REG_DPU_OUT_CVT_SCALE, scale);
+		} else if ((uint32_t)(dst[i] >> 48) == TGT_DPU &&
+			   (uint32_t)(dst[i] & 0xffffU) == REG_DPU_BS_OW_CFG) {
+			dst[i] = RKNPU_CMD(TGT_DPU, REG_DPU_BS_OW_CFG, ow_cfg);
+		} else if ((uint32_t)(dst[i] >> 48) == TGT_DPU &&
+			   (uint32_t)(dst[i] & 0xffffU) == REG_DPU_SURFACE_ADD) {
+			dst[i] = RKNPU_CMD(TGT_DPU, REG_DPU_SURFACE_ADD, surf_add);
 		}
 	}
 	return idx;
@@ -1367,11 +1366,14 @@ static int test_npu_fp16_gemm(uint32_t core_mask, uint32_t output_precision, uin
 
 static int test_npu_fp16_attn_m1(uint32_t core_mask, uint32_t submit_flags)
 {
-	if (CONFIG_LLM_ARENA_MAX_SIZE < 40U * 1024U * 1024U) {
+	size_t zone_cap = zllm_arena_zone_capacity(ZLLM_ARENA_MODEL);
+	uint8_t *base = (uint8_t *)zllm_arena_zone_base(ZLLM_ARENA_MODEL);
+
+	if (!base || zone_cap < 8U * 1024U * 1024U) {
 		return -ENOTSUP;
 	}
 
-	uint8_t *pool = (uint8_t *)(uintptr_t)CONFIG_LLM_ARENA_PHYS_ADDR + 32U * 1024U * 1024U;
+	uint8_t *pool = base;
 	const uint32_t n_heads = 16U;
 	const uint32_t n_kv = 8U;
 	const uint32_t head_dim = 128U;
@@ -1438,81 +1440,93 @@ static int test_npu_fp16_attn_m1(uint32_t core_mask, uint32_t submit_flags)
 	return 0;
 }
 
-static void run_npu_suite(struct zllm_selftest_summary *sum)
+ZTEST_SUITE(zllm_rknpu_operators, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST(zllm_rknpu_operators, test_rknpu_dcomp_codec)
 {
-	int rc = rknpu_device_init();
+	zassert_equal(test_rknpu_dcomp(), 0, "RKNPU DCOMP codec failed");
+}
 
-	record_result(sum, "npu_device_init", rc);
-	if (rc != 0) {
-		return;
-	}
+ZTEST(zllm_rknpu_operators, test_npu_device_init_and_3core)
+{
+	zassert_equal(rknpu_device_init(), 0, "RKNPU device init failed");
+	zassert_equal(rknpu_active_core_mask(), RKNPU_CORE_MASK_ALL,
+		      "Expected all 3 RKNPU cores active");
+}
 
-	uint32_t mask = rknpu_active_core_mask();
+ZTEST(zllm_rknpu_operators, test_npu_int8_gemm_1core_poll)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_int8_gemm(RKNPU_CORE_MASK_0, 1U, RKNPU_SUBMIT_POLL), 0);
+}
 
-	record_result(sum, "npu_3core_detect",
-		      (mask == RKNPU_CORE_MASK_ALL) ? 0 : -EIO);
+ZTEST(zllm_rknpu_operators, test_npu_int8_gemm_3core_poll)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_int8_gemm(rknpu_active_core_mask(), 1U, RKNPU_SUBMIT_POLL), 0);
+}
 
-	record_result(sum, "npu_int8_gemm_1core_poll",
-		      test_npu_int8_gemm(RKNPU_CORE_MASK_0, 1U, RKNPU_SUBMIT_POLL));
-	record_result(sum, "npu_int8_gemm_3core_poll",
-		      test_npu_int8_gemm(mask, 1U, RKNPU_SUBMIT_POLL));
-	record_result(sum, "npu_int8_gemm_chained_3core",
-		      test_npu_int8_gemm(mask, 2U, RKNPU_SUBMIT_POLL));
-	record_result(sum, "npu_fp16_gemm_3core_fp16",
-		      test_npu_fp16_gemm(mask, 2U, RKNPU_SUBMIT_POLL));
-	record_result(sum, "npu_fp16_attn_m1",
-		      test_npu_fp16_attn_m1(mask, RKNPU_SUBMIT_POLL));
+ZTEST(zllm_rknpu_operators, test_npu_int8_gemm_chained_3core)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_int8_gemm(rknpu_active_core_mask(), 2U, RKNPU_SUBMIT_POLL), 0);
+}
+
+ZTEST(zllm_rknpu_operators, test_npu_fp16_gemm_3core_fp16)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_fp16_gemm(rknpu_active_core_mask(), 2U, RKNPU_SUBMIT_POLL), 0);
+}
+
+ZTEST(zllm_rknpu_operators, test_npu_fp16_attn_m1)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_fp16_attn_m1(rknpu_active_core_mask(), RKNPU_SUBMIT_POLL), 0);
+}
 
 #ifdef CONFIG_LLM_RKNPU_IRQ
-	record_result(sum, "npu_int8_gemm_3core_irq",
-		      test_npu_int8_gemm(mask, 1U, RKNPU_SUBMIT_IRQ));
-	record_result(sum, "npu_fp16_gemm_3core_fp32_irq",
-		      test_npu_fp16_gemm(mask, 5U, RKNPU_SUBMIT_IRQ));
-#endif
+ZTEST(zllm_rknpu_operators, test_npu_int8_gemm_3core_irq)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_int8_gemm(rknpu_active_core_mask(), 1U, RKNPU_SUBMIT_IRQ), 0);
+}
+
+ZTEST(zllm_rknpu_operators, test_npu_fp16_gemm_3core_fp32_irq)
+{
+	zassert_equal(rknpu_device_init(), 0);
+	zassert_equal(test_npu_fp16_gemm(rknpu_active_core_mask(), 5U, RKNPU_SUBMIT_IRQ), 0);
 }
 #endif
+#endif
 
-int zllm_selftest_run(enum zllm_selftest_scope scope,
-		      struct zllm_selftest_summary *summary_out)
+ZTEST_SUITE(zllm_cpu_operators, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST(zllm_cpu_operators, test_cpu_rmsnorm)
 {
-	struct zllm_selftest_summary sum = { 0 };
+	zassert_equal(test_rmsnorm(), 0);
+}
 
-	printf("[zllm-test] starting operator self-tests (scope=%d, board=%s, cpus=%u)\n",
-	       (int)scope, CONFIG_BOARD, arch_num_cpus());
+ZTEST(zllm_cpu_operators, test_cpu_vec_and_attn)
+{
+	zassert_equal(test_vec_and_attention_ops(), 0);
+}
 
-	if (scope == ZLLM_SELFTEST_ALL || scope == ZLLM_SELFTEST_CPU) {
-		record_result(&sum, "cpu_rmsnorm", test_rmsnorm());
-		record_result(&sum, "cpu_vec_and_attn", test_vec_and_attention_ops());
-		record_result(&sum, "cpu_q8_quant_dequant", test_q8_quant_dequant());
-		record_result(&sum, "cpu_q8_matmul_w4", test_q8_matmul_and_w4());
-		record_result(&sum, "cpu_sampling", test_sampling());
-		record_result(&sum, "cpu_mini_transformer_bpe",
-			      test_mini_transformer_and_tokenizer());
-#ifdef CONFIG_LLM_RKNPU
-		record_result(&sum, "rknpu_dcomp_codec", test_rknpu_dcomp());
-#endif
-	}
+ZTEST(zllm_cpu_operators, test_cpu_q8_quant_dequant)
+{
+	zassert_equal(test_q8_quant_dequant(), 0);
+}
 
-	if (scope == ZLLM_SELFTEST_ALL || scope == ZLLM_SELFTEST_NPU) {
-#ifdef CONFIG_LLM_RKNPU
-		run_npu_suite(&sum);
-#else
-		if (scope == ZLLM_SELFTEST_NPU) {
-			record_result(&sum, "npu_suite", -ENOTSUP);
-		}
-#endif
-	}
+ZTEST(zllm_cpu_operators, test_cpu_q8_matmul_w4)
+{
+	zassert_equal(test_q8_matmul_and_w4(), 0);
+}
 
-	printf("[zllm-test] SUMMARY passed=%u failed=%u skipped=%u\n",
-	       sum.passed, sum.failed, sum.skipped);
-	if (sum.failed == 0U && sum.passed > 0U) {
-		printf("ZLLM_SELFTEST_PASS\n");
-	} else {
-		printf("ZLLM_SELFTEST_FAIL\n");
-	}
+ZTEST(zllm_cpu_operators, test_cpu_sampling)
+{
+	zassert_equal(test_sampling(), 0);
+}
 
-	if (summary_out) {
-		*summary_out = sum;
-	}
-	return (sum.failed == 0U && sum.passed > 0U) ? 0 : -EIO;
+ZTEST(zllm_cpu_operators, test_cpu_mini_transformer_bpe)
+{
+	zassert_equal(test_mini_transformer_and_tokenizer(), 0);
 }
