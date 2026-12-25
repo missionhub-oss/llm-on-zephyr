@@ -1,3 +1,11 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 inference engine definitions.
+ * Interoperates with the .asmbin v1/v2 binary weight container format
+ * originated by alesha-pro/llm.asm (see NOTICE).
+ */
+
 #ifndef LLM_ENGINE_H
 #define LLM_ENGINE_H
 

@@ -1,4 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Independent Zephyr RTOS C11 Tiny-C compiler and bytecode VM.
+ * Interoperates with the 41-opcode 8-byte bytecode instruction set
+ * originated by alesha-pro/llm.asm (see NOTICE).
+ */
 
 #ifndef ZLLM_OS_TINYC_H
 #define ZLLM_OS_TINYC_H
