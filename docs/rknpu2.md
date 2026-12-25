@@ -113,7 +113,7 @@ west build -p always -b rock_5b_plus/rk3588/smp -s llm-on-zephyr -d build/dense 
   -DCONFIG_LLM_DEFAULT_CTX=256 -DCONFIG_LLM_RKNPU_IRQ=y \
   -DCONFIG_LLM_DECODE_EXPERIMENTS=y -DCONFIG_LLM_BLOCK_DOT=y \
   -DCONFIG_ARM64_PMUV3=y \
-  -DEXTRA_DTC_OVERLAY_FILE="$PWD/llm-on-zephyr/boards/rock5b-decode.overlay"
+  -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/overlays/rock_5b_plus/decode.overlay"
 ```
 
 After loading the reference model and booting, capture the serial output.
@@ -130,7 +130,7 @@ llm bench 64
 ```
 
 Compare the prompt and generated IDs from both 64-token requests. Use
-`python3 scripts/check_npu_profile.py --require-irq capture.log` to check
+`python3 scripts/profile/check_npu_profile.py --require-irq capture.log` to check
 the repeated profiles. For polling builds use `--require-npu`. The checker
 compares final token IDs and detects device errors, missed IRQs and
 fallbacks. A final token match alone does not verify a complete answer.
@@ -261,7 +261,7 @@ initial step marker.
 
 ## Three-core Pure-C11 NPU, FP16 Attention, DPU Offload & 3-Slot Sessions
 
-Using `boards/rock5b-npu-1g.overlay` (1,920 MiB `llm_arena` + SCMI clocks),
+Using `boards/overlays/rock_5b_plus/npu-1g.overlay` (1,920 MiB `llm_arena` + SCMI clocks),
 3-core NPU (`llm npu clock scmi 1000`, `llm npu cores 3`), hardware PC task
 chaining (113 submissions/token), CNA hardware DCOMP weight compression,
 3-core NPU FP16 GQA attention (`llm npu attn 1`), split-half async `lm_head`,

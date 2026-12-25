@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DISK="${1:-$ROOT/scratch/linux_hvf/debian-13-llama.qcow2}"
 LDIR="$(dirname "$DISK")"
 CPUS="${2:-4}"

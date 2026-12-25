@@ -26,7 +26,7 @@ Heterogeneous CPU (<code>ARM64 NEON SDOT / SME2</code> · <code>x86-64 SSE2 / AV
 
 <img src="assets/demo.gif" alt="Zephyr RTOS ARM64 HVF vs Debian Linux llama.cpp ARM64 HVF (4 vCPU)" width="100%" />
 
-<sub>Real-time 1.0x capture · Identical 4 vCPU / 2 GiB QEMU ARM64 HVF · Apple M5 Pro · Full HD MP4: <a href="demo_zephyr_vs_llama_4core.mp4">demo_zephyr_vs_llama_4core.mp4</a></sub>
+<sub>Real-time 1.0x capture · Identical 4 vCPU / 2 GiB QEMU ARM64 HVF · Apple M5 Pro · Full HD MP4: <a href="assets/demo_zephyr_vs_llama_4core.mp4">assets/demo_zephyr_vs_llama_4core.mp4</a></sub>
 
 </div>
 
@@ -35,12 +35,12 @@ Heterogeneous CPU (<code>ARM64 NEON SDOT / SME2</code> · <code>x86-64 SSE2 / AV
 ## Highlights
 
 - **RTOS-Native Execution**: 1:1 CPU-pinned `K_PRIO_COOP` workers, tickless kernel, polling UART Shell (`zllm:~$`), 3-zone deterministic arena (`PERSIST`, `MODEL`, `SCRATCH`), 2 MiB block MMU regions, and zero `malloc` (~2 ms cold boot, ~68 ms model load).
-- **Zephyr-Style Architecture, SoC, Board & Driver Layers (`src/arch/`, `src/soc/`, `src/boards/`, `src/drivers/`)**:
+- **Zephyr-Style Architecture, SoC, Driver & Board Layers (`src/arch/`, `src/socs/`, `src/drivers/`, `src/boards/`)**:
   - **ARM64 CPU** (`src/arch/arm64/`): Zephyr-kernel-style AArch64 assembly (`NEON SDOT` + `SME2 SMOPA`), runtime-dispatched ARMv8.2-A `vdotq_s32` / ARMv8.0-A fallback, inline 1-cycle hardware `FCVT`, and 8-wide NEON DeltaNet/FWHT/RMSNorm kernels.
   - **x86-64 CPU** (`src/arch/x86_64/`): SSE2 baseline with runtime `CPUID`+`XGETBV`-dispatched `AVX2+FMA` kernels across all quantized formats.
-  - **SoC Support** (`src/soc/rk3588/`): RK3588 big.LITTLE Cortex-A76/A55 affinity (`rk3588.c`) and PMU counters (`rk_perf.c`).
+  - **SoC Support** (`src/socs/rk3588/` · `socs/`): RK3588 big.LITTLE Cortex-A76/A55 affinity (`rk3588.c`) and PMU counters (`rk_perf.c`), mirrored by top-level Zephyr SoC configs/overlays in `socs/`.
   - **Accelerator Drivers** (`src/drivers/npu/rknpu/`): Pure-C11 3-core RKNPU2 driver with hardware PC task chaining, persistent Zone-B weight packing cache, lossless direct INT8 ternary (`TQ1_0`/`TQ2_0`) packing, CNA weight compression (`DCOMP`), FP16 GQA attention, and DPU dequantization/SiLU offload.
-  - **Board Hooks** (`src/boards/`): Target-specific C boot adaptations (such as `qemu_cortex_a53/hvf_boot.c`) kept strictly separate from generic ISA kernels and top-level Zephyr DTS overlays (`boards/`).
+  - **Board Hooks** (`src/boards/` · `boards/`): Target-specific C boot adaptations (such as `qemu_cortex_a53/hvf_boot.c`) mirrored 1:1 with top-level Zephyr board definitions and overlays (`boards/`).
 - **Multi-Model & Quantization Coverage**: Unified `.asmbin` v1–v4 and GGUF v2/v3 loaders covering 11 model families and 18 quantization formats (`F32`, `F16`, `BF16`, `Q8_0`, `ASMBIN_Q8_V1/V2`, `Q4_0`, `ASMBIN_Q4_V4`, `Q4_K`, `V4_Q4K`, `Q5_K`, `Q6_K`, `Q2_K`, `Q3_K`, `IQ4_NL`, `TQ1_0`, `TQ2_0`, `Q1_0`), with SMP parallel GEMV and head-parallel DeltaNet.
 - **Full On-Device Runtime Suite on Zephyr**: Interactive multi-turn chat REPL with effort control, context shifting and `TLG1` telemetry (`src/runtime/`), on-device Mini-GPT trainer with ANSI TUI (`src/train/`), 3-tier AArch64/x86-64 Kernel Fault Surgeon dry-run verifier & zero-float `JEV1` INT8 guard (`src/guard/`), Tiny-C bytecode sandbox with RAM-FS, self-healing app demos and tool-calling agent (`src/sandbox/`), plus speculative Mind-Git decoding.
 - **Standard Zephyr Ztest / Twister & QEMU CI**: Native Zephyr Ztest suites (`tests/zephyr/zllm/`) running on `qemu_x86_64`, `qemu_cortex_a53` (HVF/TCG), `processmission/qemu` (`rock-5b` / `rock-5b-plus` with RKNPU2 emulation), and real RK3588 boards.
@@ -72,7 +72,7 @@ All zLLM capabilities are exposed through unified, general-purpose Zephyr Shell 
 | :--- | :--- | :--- |
 | `model load\|info\|unload\|verify` | `src/core/` · `src/models/` | Unified loader auto-dispatching `.asmbin` v1–v4 and GGUF v2/v3 across fast Qwen3 and 11-arch graph paths, plus 15-model verification |
 | `chat` (interactive) · `chat prompt\|clear\|effort\|maxgen\|b64\|buf` | `src/shell/` · `src/runtime/` | Multi-turn interactive REPL (`you> `) with `/clear`, `/effort`, `/think`, `/maxgen`, `/stats`, `/exit`, plus single-turn scripted forms |
-| `device info\|threads\|decode\|npu` | `src/arch/` · `src/soc/` · `src/drivers/` | CPU ISA/thread controls, decode experiments, and RK3588 3-core RKNPU2 (`dense`, `attn`, `dpu`, `clock`, `cores`, `trace`, `test`) |
+| `device info\|threads\|decode\|npu` | `src/arch/` · `src/socs/` · `src/drivers/` | CPU ISA/thread controls, decode experiments, and RK3588 3-core RKNPU2 (`dense`, `attn`, `dpu`, `clock`, `cores`, `trace`, `test`) |
 | `bench decode\|measure\|prefill\|sweep\|profile\|ops\|batch` | `src/shell/` | End-to-end throughput benchmarks, thread scaling sweeps, per-stage profiling, SIMD/NPU kernel micro-benchmarks, and `M=3` batching |
 | `train [run] [steps] [tui\|plain] [cpu\|npu] [full]` | `src/train/` | On-device 1.84M-param Mini-GPT AdamW + cosine LR trainer with `.gptckpt` checkpoints and ANSI dashboard |
 | `guard jev\|surgeon` | `src/guard/` | Zero-float `JEV1` INT8 (21,280 B) security guard and 3-tier AArch64/x86-64 Kernel Fault Surgeon dry-run verifier |
@@ -130,14 +130,14 @@ cd zllm-ws && west update
 # 3a. Build for QEMU ARM64 CPU (4-core interactive Shell, HVF or TCG)
 west build -s zllm -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-arm64 -- \
   -DCONFIG_MP_MAX_NUM_CPUS=4 -DCONFIG_LLM_AUTO_BENCH=n
-./zllm/scripts/run_hvf.sh build-arm64/zephyr/zephyr.elf 4 models/qwen3-0.6b-q8_0.asmbin
+./zllm/scripts/qemu/run_hvf.sh build-arm64/zephyr/zephyr.elf 4 models/qwen3-0.6b-q8_0.asmbin
 
 # 3b. Build for QEMU x86-64 CPU (SSE2 / AVX2+FMA interactive Shell)
 west build -s zllm -b qemu_x86_64 -d build-x86_64 -- -DCONFIG_LLM_AUTO_BENCH=n
 
 # 3c. Build for Radxa ROCK 5B+ with 3-Core RKNPU2
 west build -s zllm -b rock_5b_plus/rk3588/smp -d build-rock5bplus -- \
-  -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/rock5b-npu-1g.overlay" \
+  -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/overlays/rock_5b_plus/npu-1g.overlay" \
   -DCONFIG_LLM_RKNPU=y -DCONFIG_LLM_RKNPU_IRQ=y
 ```
 
@@ -191,7 +191,7 @@ west twister -T zllm/tests/zephyr/zllm -p qemu_cortex_a53/qemu_cortex_a53/smp -p
 
 # Build Ztest image for RK3588 / processmission/qemu (24/24 PASS on rock-5b, rock-5b-plus, and real RK3588)
 west build -s zllm/tests/zephyr/zllm -b rock_5b_plus/rk3588/smp -d build-ztest-rk3588
-python3 zllm/scripts/run_qemu_ci.py --qemu /path/to/qemu-system-aarch64 \
+python3 zllm/scripts/qemu/run_qemu_ci.py --qemu /path/to/qemu-system-aarch64 \
   --machine rock-5b-plus --elf build-ztest-rk3588/zephyr/zephyr.elf
 
 # Run host Python tool & CI verification unit tests
@@ -215,4 +215,4 @@ python3 -m unittest discover -s zllm/tests -v
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE) — see [NOTICE](NOTICE) for clean-room implementation and third-party binary format interoperability attribution.

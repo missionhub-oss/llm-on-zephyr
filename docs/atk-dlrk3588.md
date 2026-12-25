@@ -37,7 +37,7 @@ sha256sum mfcp-406-qwen3-0.6b-q8_0.asmbin
 | `LLM_ARENA` | `[0x40000000, 0x88000000)`，1152 MiB |
 | `LLM_MODEL` | `[0x90000000, 0xc0000000)`，768 MiB |
 
-这些区间避开了实测 DDR 空洞、U-Boot 运行区和厂商 DTB 保留区。模型区和 arena 由设备树配置为 2 MiB 对齐的 normal write-back 内存，`CONFIG_MAX_XLAT_TABLES=32`。模型在推理中只读，arena 存放 KV cache、临时缓冲和重排权重。[内存 overlay](../boards/atk_dlrk3588_rk3588_smp.overlay)
+这些区间避开了实测 DDR 空洞、U-Boot 运行区和厂商 DTB 保留区。模型区和 arena 由设备树配置为 2 MiB 对齐的 normal write-back 内存，`CONFIG_MAX_XLAT_TABLES=32`。模型在推理中只读，arena 存放 KV cache、临时缓冲和重排权重。[内存 overlay](../socs/rk3588_smp.overlay)
 
 ## 3. 文件传输与 U-Boot 启动
 

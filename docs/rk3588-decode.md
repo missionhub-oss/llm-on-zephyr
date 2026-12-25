@@ -13,7 +13,7 @@ From the west workspace, with Zephyr v4.5.0-rc2 and SDK 1.0.1:
 west build -p always -b rock_5b_plus/rk3588/smp -s llm-on-zephyr -d build/decode -- \
   -DBOARD_ROOT="$PWD/llm-on-zephyr" -DCONFIG_LLM_DECODE_EXPERIMENTS=y \
   -DCONFIG_LLM_BLOCK_DOT=y -DCONFIG_ARM64_PMUV3=y \
-  -DEXTRA_DTC_OVERLAY_FILE="$PWD/llm-on-zephyr/boards/rock5b-decode.overlay;$PWD/llm-on-zephyr/boards/rock5b-scmi.overlay" \
+  -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/overlays/rock_5b_plus/decode.overlay;$PWD/zllm/boards/overlays/rock_5b_plus/scmi.overlay" \
   -DCONFIG_CLOCK_CONTROL=y -DCONFIG_ARM_SCMI=y -DCONFIG_ARM_SCMI_POLLING_ONLY=y
 ```
 
@@ -124,7 +124,7 @@ during tuning. Real editing speed depends on the amount of unchanged text.
 To repeat the comparison, capture a fresh serial log. Select
 `llm decode spec` and run the command above followed by these ten commands. Repeat
 the same sequence with `llm decode q8`. Check the resulting log with
-`python3 scripts/check_decode.py /path/to/capture.log` from the repository
+`python3 scripts/profile/check_decode.py /path/to/capture.log` from the repository
 root. Each prompt should occur exactly once per mode.
 
 ```text

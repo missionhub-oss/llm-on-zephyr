@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile-check Python scripts and tests
-        run: python3 -m py_compile scripts/*.py tools/rknpu_profile/*.py tests/*.py
+        run: python3 -m py_compile scripts/*/*.py tools/rknpu_profile/*.py tests/*.py
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
@@ -322,7 +322,7 @@ jobs:
           export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
           west build -p always -b rock_5b_plus/rk3588/smp \
             -d build/app_rock_5b_plus zllm -- \
-            -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/rock5b-npu-1g.overlay" \
+            -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/overlays/rock_5b_plus/npu-1g.overlay" \
             -DCONFIG_LLM_RKNPU=y \
             -DCONFIG_LLM_RKNPU_IRQ=y \
             -DCONFIG_LLM_DECODE_EXPERIMENTS=y
@@ -336,7 +336,7 @@ jobs:
           export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
           west build -p always -b rock_5b_plus/rk3588/smp \
             -d build/ztest_rock_5b_plus zllm/tests/zephyr/zllm -- \
-            -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/rock5b-npu-1g.overlay"
+            -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/overlays/rock_5b_plus/npu-1g.overlay"
 
       - name: Upload RK3588 Ztest ELF artifact
         uses: actions/upload-artifact@v4
@@ -443,7 +443,7 @@ jobs:
 
       - name: Run 24 Ztest cases (CPU + 3-core RKNPU2 + full suites) on rock-5b-plus
         run: |
-          python3 scripts/run_qemu_ci.py \
+          python3 scripts/qemu/run_qemu_ci.py \
             --qemu "$HOME/pm-qemu-bin/qemu-system-aarch64" \
             --machine rock-5b-plus \
             --elf artifacts/zephyr.elf \
@@ -452,7 +452,7 @@ jobs:
 
       - name: Run 24 Ztest cases (CPU + 3-core RKNPU2 + full suites) on rock-5b
         run: |
-          python3 scripts/run_qemu_ci.py \
+          python3 scripts/qemu/run_qemu_ci.py \
             --qemu "$HOME/pm-qemu-bin/qemu-system-aarch64" \
             --machine rock-5b \
             --elf artifacts/zephyr.elf \

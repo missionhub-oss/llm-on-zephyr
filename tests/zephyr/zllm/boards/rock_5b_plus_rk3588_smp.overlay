@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "rk3588-llm-memory.dtsi"
+#include "../../../../socs/rk3588_smp.overlay"
 
 &uart2 {
 	clock-frequency = <24000000>;
