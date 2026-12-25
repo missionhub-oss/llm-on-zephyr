@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 380" width="1120" height="380" role="img" aria-label="zLLM Performance Benchmarks (Dark)">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 18px; font-weight: 700; fill: #f0f6fc; }
+      .label { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px; fill: #c9d1d9; }
+      .val { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px; font-weight: 700; fill: #f0f6fc; }
+      .val-muted { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px; fill: #8b949e; }
+      .badge { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; font-weight: 700; fill: #3fb950; }
+      .grid { stroke: #21262d; stroke-width: 1; }
+      .track { fill: #21262d; }
+      .bar-base { fill: #484f58; }
+      .bar-mid { fill: #388bfd; }
+      .bar-hi { fill: #2ea043; }
+      .bar-top { fill: #3fb950; }
+      .legend { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; fill: #c9d1d9; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="378" rx="12" class="bg"/>
+
+  <!-- Left Panel: RK3588 ROCK 5B+ -->
+  <rect x="20" y="20" width="530" height="340" rx="8" class="panel"/>
+  <text x="40" y="54" class="title">RK3588 RKNPU2 (tok/s)</text>
+
+  <!-- Prefill pp34 (scale: 750 -> 240px, x=170..410) -->
+  <text x="40" y="96" class="label">CPU pp34</text>
+  <rect x="170" y="80" width="240" height="22" rx="5" class="track"/>
+  <rect x="170" y="80" width="63" height="22" rx="5" class="bar-base"/>
+  <text x="424" y="96" class="val-muted">197</text>
+
+  <text x="40" y="132" class="label">NPU w8a8 pp34</text>
+  <rect x="170" y="116" width="240" height="22" rx="5" class="track"/>
+  <rect x="170" y="116" width="150" height="22" rx="5" class="bar-mid"/>
+  <text x="424" y="132" class="val">468</text>
+  <text x="474" y="132" class="badge">2.4x</text>
+
+  <text x="40" y="168" class="label">NPU w4a8 pp34</text>
+  <rect x="170" y="152" width="240" height="22" rx="5" class="track"/>
+  <rect x="170" y="152" width="224" height="22" rx="5" class="bar-top"/>
+  <text x="424" y="168" class="val">699</text>
+  <text x="474" y="168" class="badge">3.5x</text>
+
+  <line x1="40" y1="196" x2="530" y2="196" class="grid"/>
+
+  <!-- Decode (scale: 120 -> 240px, x=170..410) -->
+  <text x="40" y="232" class="label">CPU tg64</text>
+  <rect x="170" y="216" width="240" height="22" rx="5" class="track"/>
+  <rect x="170" y="216" width="52" height="22" rx="5" class="bar-base"/>
+  <text x="424" y="232" class="val-muted">26</text>
+
+  <text x="40" y="268" class="label">NPU w4a8 tg64</text>
+  <rect x="170" y="252" width="240" height="22" rx="5" class="track"/>
+  <rect x="170" y="252" width="90" height="22" rx="5" class="bar-mid"/>
+  <text x="424" y="268" class="val">45</text>
+  <text x="474" y="268" class="badge">1.7x</text>
+
+  <text x="40" y="304" class="label">NPU w4a8 M=3</text>
+  <rect x="170" y="288" width="240" height="22" rx="5" class="track"/>
+  <rect x="170" y="288" width="230" height="22" rx="5" class="bar-top"/>
+  <text x="424" y="304" class="val">115</text>
+  <text x="474" y="304" class="badge">4.4x</text>
+
+  <!-- Right Panel: QEMU ARM64 HVF -->
+  <rect x="570" y="20" width="530" height="340" rx="8" class="panel"/>
+  <text x="590" y="54" class="title">ARM64 HVF 4 vCPU (tok/s)</text>
+
+  <!-- Legend -->
+  <rect x="590" y="72" width="12" height="12" rx="3" class="bar-top"/>
+  <text x="608" y="83" class="legend">zLLM</text>
+  <rect x="676" y="72" width="12" height="12" rx="3" class="bar-base"/>
+  <text x="694" y="83" class="legend">llama.cpp</text>
+
+  <!-- Grid (y=115..295, max=250 -> 0.72 px per tok/s) -->
+  <line x1="595" y1="295" x2="1080" y2="295" class="grid"/>
+  <line x1="595" y1="223" x2="1080" y2="223" class="grid"/>
+  <line x1="595" y1="151" x2="1080" y2="151" class="grid"/>
+
+  <!-- Group 1: tg64 Median (164 vs 132) -->
+  <rect x="630" y="177" width="46" height="118" rx="5" class="bar-top"/>
+  <text x="653" y="168" text-anchor="middle" class="val">164</text>
+  <rect x="684" y="200" width="46" height="95" rx="5" class="bar-base"/>
+  <text x="707" y="191" text-anchor="middle" class="val-muted">132</text>
+  <text x="680" y="320" text-anchor="middle" class="label">tg64</text>
+  <text x="680" y="340" text-anchor="middle" class="badge">1.24x</text>
+
+  <!-- Group 2: tg64 Peak (230 vs 211) -->
+  <rect x="788" y="130" width="46" height="165" rx="5" class="bar-top"/>
+  <text x="811" y="121" text-anchor="middle" class="val">230</text>
+  <rect x="842" y="143" width="46" height="152" rx="5" class="bar-base"/>
+  <text x="865" y="134" text-anchor="middle" class="val-muted">211</text>
+  <text x="838" y="320" text-anchor="middle" class="label">Peak</text>
+  <text x="838" y="340" text-anchor="middle" class="badge">1.09x</text>
+
+  <!-- Group 3: 4-Turn Chat (226 vs 146) -->
+  <rect x="946" y="132" width="46" height="163" rx="5" class="bar-top"/>
+  <text x="969" y="123" text-anchor="middle" class="val">226</text>
+  <rect x="1000" y="190" width="46" height="105" rx="5" class="bar-base"/>
+  <text x="1023" y="181" text-anchor="middle" class="val-muted">146</text>
+  <text x="996" y="320" text-anchor="middle" class="label">Chat</text>
+  <text x="996" y="340" text-anchor="middle" class="badge">1.55x</text>
+</svg>
