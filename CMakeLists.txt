@@ -34,6 +34,7 @@ target_sources(app PRIVATE
   src/core/transformer.c
   src/core/llm_sessions.c
   src/core/zllm_engine.c
+  src/shell/shell_root.c
   src/shell/shell_model.c
   src/shell/shell_chat.c
   src/shell/shell_device.c

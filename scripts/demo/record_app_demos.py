@@ -265,7 +265,7 @@ def render_screen(screen, title, font, title_font, cw=10, ch_h=19, pad_x=18, pad
                 row_tint = FG_YELLOW
             elif "CLEARED:" in line_str or "PASS" in line_str or "patched & healed" in line_str:
                 row_tint = FG_GREEN
-            elif line_str.lstrip().startswith("zllm:~$"):
+            elif line_str.lstrip().startswith("uart:~$"):
                 row_tint = FG_CYAN
 
         y = oy + r * ch_h
@@ -362,7 +362,7 @@ class ZephyrSession:
             if chunk:
                 buf.append(chunk)
                 joined = "".join(buf)
-                if "zllm:~$" in joined[-64:]:
+                if "uart:~$" in joined[-64:]:
                     return joined
         return "".join(buf)
 
@@ -389,7 +389,7 @@ def strip_prompt_echo(raw, cmd):
         if not skipped_cmd and cmd in s:
             skipped_cmd = True
             continue
-        if s == "zllm:~$" or s.startswith("zllm:~$ "):
+        if s == "uart:~$" or s.startswith("uart:~$ "):
             continue
         out.append(line)
     while out and not out[-1].strip():
@@ -401,7 +401,7 @@ TARGET_SIZE = (856, 556)
 
 
 def animate_typed_command(screen, cmd, frames, delays, title, font, title_font, cw, ch_h):
-    screen.feed("\x1b[36mzllm:~$\x1b[0m ")
+    screen.feed("\x1b[36muart:~$\x1b[0m ")
     frames.append(render_screen(screen, title, font, title_font, cw, ch_h,
                                 highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(240)
@@ -421,7 +421,7 @@ def record_surgeon_demo(session, font, title_font):
     screen = TerminalScreen(cols=88, rows=21)
     title = "Kernel Surgeon"
     frames, delays = [], []
-    for cmd in ("guard surgeon udf", "guard surgeon div0", "guard surgeon spinlock"):
+    for cmd in ("zllm guard surgeon udf", "zllm guard surgeon div0", "zllm guard surgeon spinlock"):
         animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 23)
         raw = session.run_cmd(cmd)
         for line in strip_prompt_echo(raw, cmd).splitlines():
@@ -435,7 +435,7 @@ def record_surgeon_demo(session, font, title_font):
         frames.append(render_screen(screen, title, font, title_font, 9, 23,
                                     highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(900)
-    screen.feed("\x1b[36mzllm:~$\x1b[0m ")
+    screen.feed("\x1b[36muart:~$\x1b[0m ")
     frames.append(render_screen(screen, title, font, title_font, 9, 23,
                                 highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(2200)
@@ -446,7 +446,7 @@ def record_jev_demo(session, font, title_font):
     screen = TerminalScreen(cols=88, rows=21)
     title = "JEV1 Guard"
     frames, delays = [], []
-    for cmd in ("guard jev status", "guard jev demo", "guard jev bench", "guard jev status"):
+    for cmd in ("zllm guard jev status", "zllm guard jev demo", "zllm guard jev bench", "zllm guard jev status"):
         animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 23)
         raw = session.run_cmd(cmd)
         for line in strip_prompt_echo(raw, cmd).splitlines():
@@ -460,7 +460,7 @@ def record_jev_demo(session, font, title_font):
         frames.append(render_screen(screen, title, font, title_font, 9, 23,
                                     highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(800)
-    screen.feed("\x1b[36mzllm:~$\x1b[0m ")
+    screen.feed("\x1b[36muart:~$\x1b[0m ")
     frames.append(render_screen(screen, title, font, title_font, 9, 23,
                                 highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(2200)
@@ -476,13 +476,13 @@ def record_games_demo(session, font, title_font):
         ("cube3d", "Cube3D", 24, "demo-cube3d.gif"),
     ):
         frames, delays = [], []
-        cmd = f"app run {app_name} ansi {count}"
+        cmd = f"zllm app run {app_name} ansi {count}"
         raw = session.run_cmd(cmd, timeout=35.0)
         chunks = re.split(r"\x1b\[2J\x1b\[H|\x1b\[H", raw)
         anim_chunks = [c for c in chunks[1:] if "▀" in c]
         for idx, chunk in enumerate(anim_chunks):
-            if idx == len(anim_chunks) - 1 and "zllm:~$" in chunk:
-                chunk = chunk.split("zllm:~$")[0]
+            if idx == len(anim_chunks) - 1 and "uart:~$" in chunk:
+                chunk = chunk.split("uart:~$")[0]
             screen.reset()
             row_idx = 0
             for ln in chunk.splitlines():
@@ -503,7 +503,7 @@ def record_heal_demo(session, font, title_font):
     screen = TerminalScreen(cols=88, rows=21)
     title = "Self-Healing Sandbox"
     frames, delays = [], []
-    for cmd in ("app list", "app heal fault_div0", "app list"):
+    for cmd in ("zllm app list", "zllm app heal fault_div0", "zllm app list"):
         animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 9, 23)
         raw = session.run_cmd(cmd)
         for line in strip_prompt_echo(raw, cmd).splitlines():
@@ -513,7 +513,7 @@ def record_heal_demo(session, font, title_font):
                                     highlight_tokens=True, target_size=TARGET_SIZE))
         delays.append(950)
         screen.feed("\r\n")
-    screen.feed("\x1b[36mzllm:~$\x1b[0m ")
+    screen.feed("\x1b[36muart:~$\x1b[0m ")
     frames.append(render_screen(screen, title, font, title_font, 9, 23,
                                 highlight_tokens=True, target_size=TARGET_SIZE))
     delays.append(2200)
@@ -525,7 +525,7 @@ def record_train_demo(session, font, title_font):
     title = "Mini-GPT Trainer"
     frames, delays = [], []
 
-    cmd = "train 80 tui"
+    cmd = "zllm train 80 tui"
     animate_typed_command(screen, cmd, frames, delays, title, font, title_font, 10, 19)
     raw = session.run_cmd(cmd, timeout=30.0)
 

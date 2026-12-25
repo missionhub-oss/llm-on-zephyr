@@ -92,7 +92,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(session, &sub_session, "Multi-slot KV sessions & telemetry log", NULL);
+SHELL_SUBCMD_ADD((zllm), session, &sub_session, "Multi-slot KV sessions & telemetry log", NULL, 0, 0);
 
 #ifdef CONFIG_ZLLM_HYPERVISOR_SHELL
 static int cmd_vm_status(const struct shell *sh, size_t argc, char **argv)
@@ -145,5 +145,5 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(vm, &sub_vm, "Hypervisor VM control, fault injection & mailbox", NULL);
+SHELL_SUBCMD_ADD((zllm), vm, &sub_vm, "Hypervisor VM control, fault injection & mailbox", NULL, 0, 0);
 #endif

@@ -118,9 +118,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_ARG_REGISTER(train, &sub_train,
-		       "On-device Mini-GPT trainer: train [run] [steps] [tui|plain] [cpu|npu] [full]",
-		       ZLLM_SHELL_HANDLER(train_run), 1, 4);
+SHELL_SUBCMD_ADD((zllm), train, &sub_train,
+		 "On-device Mini-GPT trainer: zllm train [run] [steps] [tui|plain] [cpu|npu] [full]",
+		 ZLLM_SHELL_HANDLER(train_run), 1, 4);
 #endif
 
 #if defined(CONFIG_ZLLM_JEV) || defined(CONFIG_ZLLM_SURGEON)
@@ -152,7 +152,7 @@ static int cmd_guard_jev(const struct shell *sh, size_t argc, char **argv)
 			    (unsigned long long)st.total_hotswaps);
 		return 0;
 	}
-	shell_error(sh, "Usage: guard jev [status|bench|demo]");
+	shell_error(sh, "Usage: zllm guard jev [status|bench|demo]");
 	return -EINVAL;
 }
 
@@ -183,7 +183,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(guard, &sub_guard, "Runtime security guard & fault surgeon", NULL);
+SHELL_SUBCMD_ADD((zllm), guard, &sub_guard, "Runtime security guard & fault surgeon", NULL, 0, 0);
 #endif
 
 #ifdef CONFIG_ZLLM_SANDBOX
@@ -333,5 +333,5 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(app, &sub_app, "Tiny-C sandbox apps & agent tools", NULL);
+SHELL_SUBCMD_ADD((zllm), app, &sub_app, "Tiny-C sandbox apps & agent tools", NULL, 0, 0);
 #endif
