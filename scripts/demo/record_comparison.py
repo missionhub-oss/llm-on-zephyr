@@ -87,33 +87,33 @@ def capture_zephyr():
     os.close(slave_fd)
 
     rounds = []
-    boot_events, boot_txt = read_until_prompt(master_fd, b"zllm:~$ ", timeout_s=20.0)
+    boot_events, boot_txt = read_until_prompt(master_fd, b"uart:~$ ", timeout_s=20.0)
     # Strip early kernel boot lines so the terminal opens cleanly on the zLLM logo
     cleaned_boot = strip_ansi(boot_txt)
     logo_idx = cleaned_boot.find("██")
     if logo_idx != -1:
         line_start = cleaned_boot.rfind("\n", 0, logo_idx)
         cleaned_boot = cleaned_boot[line_start + 1 :] if line_start != -1 else cleaned_boot[logo_idx:]
-    cleaned_boot = re.sub(r"zllm:~\$.*$", "", cleaned_boot, flags=re.S).rstrip("\n")
+    cleaned_boot = re.sub(r"uart:~\$.*$", "", cleaned_boot, flags=re.S).rstrip("\n")
 
-    write_paced(master_fd, b"model load\n")
-    load_events, load_txt = read_until_prompt(master_fd, b"zllm:~$ ", timeout_s=20.0)
+    write_paced(master_fd, b"zllm model load\n")
+    load_events, load_txt = read_until_prompt(master_fd, b"uart:~$ ", timeout_s=20.0)
     load_dur = load_events[-1][0] if load_events else 0.1
 
-    write_paced(master_fd, b"chat\n")
+    write_paced(master_fd, b"zllm chat\n")
     chat_events, chat_txt = read_until_prompt(master_fd, b"you> ", timeout_s=15.0)
 
-    combined_boot = [(0.02, cleaned_boot + "\n\nzllm:~$ model load\n")]
+    combined_boot = [(0.02, cleaned_boot + "\n\nuart:~$ zllm model load\n")]
     for t, s in load_events:
         combined_boot.append((0.05 + t, s))
     chat_off = 0.05 + load_dur + 0.04
-    combined_boot.append((chat_off, "chat\n"))
+    combined_boot.append((chat_off, "zllm chat\n"))
     for t, s in chat_events:
         combined_boot.append((chat_off + t, s))
 
     rounds.append({
         "label": "Model Load",
-        "cmd": "model load",
+        "cmd": "zllm model load",
         "events": combined_boot,
         "duration": combined_boot[-1][0] if combined_boot else 0.2,
         "tps": None,
@@ -311,14 +311,16 @@ def clean_round_chunk(chunk_txt, side, item):
     chunk_txt = re.sub(r"^\n*(?:\[[0-9;]*m)?", "", chunk_txt)
     if item["idx"] == 0:
         if side == "z":
-            chunk_txt = chunk_txt.replace("model load\nmodel load", "model load")
-            chunk_txt = chunk_txt.replace("chat\nchat", "chat")
+            chunk_txt = re.sub(r"\n(?:\[[0-9;]*m)?zllm model load\b", "", chunk_txt)
+            chunk_txt = re.sub(r"\n(?:\[[0-9;]*m)?zllm chat\b", "", chunk_txt)
             chunk_txt = re.sub(r"\n?you>\s*$", "", chunk_txt)
         else:
             lines = chunk_txt.split("\n")
             filtered = []
             skip_cmd_wrap = False
             for ln in lines:
+                if ln.strip() == "'":
+                    continue
                 if "/opt/llama/llama-cli " in ln:
                     skip_cmd_wrap = True
                     continue
@@ -373,7 +375,7 @@ def text_up_to(rounds_tl, side, t):
 
 
 def is_logo_line(ln):
-    return ("█" in ln or "▀" in ln or "▄" in ln) and not ln.startswith(("zllm:~$", "you>"))
+    return ("█" in ln or "▀" in ln or "▄" in ln) and not ln.startswith(("uart:~$", "you>"))
 
 
 def render_video(z_rounds, l_rounds):
@@ -492,7 +494,7 @@ def render_video(z_rounds, l_rounds):
                     rest = ln[len(prefix) :]
                     draw_mixed_line(draw, px + 20, ty, prefix, font_mono, font_cjk, (103, 182, 255), char_w)
                     draw_mixed_line(draw, px + 20 + len(prefix) * char_w, ty, rest, font_mono, font_cjk, (255, 226, 138), char_w)
-                elif ln.startswith("zllm:~$") or ln.startswith("linux-hvf:~#"):
+                elif ln.startswith("uart:~$") or ln.startswith("linux-hvf:~#"):
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, (103, 182, 255), char_w)
                 elif ln.startswith("[ Prompt:"):
                     draw_mixed_line(draw, px + 20, ty, ln, font_mono, font_cjk, accent, char_w)

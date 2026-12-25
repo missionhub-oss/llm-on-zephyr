@@ -33,31 +33,31 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>打砖块小游戏（<code>app run arkanoid ansi</code>）</strong><br/>
+      <strong>打砖块小游戏（<code>zllm app run arkanoid ansi</code>）</strong><br/>
       <img src="assets/demo-arkanoid.gif" alt="Arkanoid" width="100%" />
     </td>
     <td width="50%" align="center">
-      <strong>实时 3D 立方体（<code>app run cube3d ansi</code>）</strong><br/>
+      <strong>实时 3D 立方体（<code>zllm app run cube3d ansi</code>）</strong><br/>
       <img src="assets/demo-cube3d.gif" alt="Cube3D" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <strong>故障自愈沙箱（<code>app heal fault_div0</code>）</strong><br/>
+      <strong>故障自愈沙箱（<code>zllm app heal fault_div0</code>）</strong><br/>
       <img src="assets/demo-heal.gif" alt="Self-Healing Sandbox" width="100%" />
     </td>
     <td width="50%" align="center">
-      <strong>内核故障修补验证（<code>guard surgeon</code>）</strong><br/>
+      <strong>内核故障修补验证（<code>zllm guard surgeon</code>）</strong><br/>
       <img src="assets/demo-surgeon.gif" alt="Kernel Fault Surgeon" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <strong>纯整数 JEV1 安全守卫（<code>guard jev</code>）</strong><br/>
+      <strong>纯整数 JEV1 安全守卫（<code>zllm guard jev</code>）</strong><br/>
       <img src="assets/demo-jev.gif" alt="JEV1 Security Guard" width="100%" />
     </td>
     <td width="50%" align="center">
-      <strong>端侧 Mini-GPT 训练（<code>train 80 tui</code>）</strong><br/>
+      <strong>端侧 Mini-GPT 训练（<code>zllm train 80 tui</code>）</strong><br/>
       <img src="assets/demo-train.gif" alt="On-Device Mini-GPT Trainer" width="100%" />
     </td>
   </tr>
@@ -69,23 +69,28 @@
 west init -m https://github.com/missionhub-oss/zllm --mr main zllm-ws
 cd zllm-ws && west update
 
-# QEMU ARM64（HVF / TCG）
-west build -s zllm -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-arm64 -- -DCONFIG_MP_MAX_NUM_CPUS=4
+# QEMU ARM64（HVF）
+west build -s zllm -b qemu_cortex_a53/qemu_cortex_a53/smp -d build-arm64 -- \
+  -DCONFIG_MP_MAX_NUM_CPUS=4 -DCONFIG_LLM_HVF=y
 ./zllm/scripts/qemu/run_hvf.sh build-arm64/zephyr/zephyr.elf 4 models/qwen3-0.6b-q8_0.asmbin
 
 # QEMU x86-64
 west build -s zllm -b qemu_x86_64 -d build-x86_64
+west build -d build-x86_64 -t run
 
 # Radxa ROCK 5B+（RK3588 三核 RKNPU2）
 west build -s zllm -b rock_5b_plus/rk3588/smp -d build-rock5bplus -- \
   -DEXTRA_DTC_OVERLAY_FILE="$PWD/zllm/boards/overlays/rock_5b_plus/npu-1g.overlay" \
   -DCONFIG_LLM_RKNPU=y -DCONFIG_LLM_RKNPU_IRQ=y
+qemu-system-aarch64 -machine rock-5b-plus,rknpu=on -smp 8 -m 4G -nographic \
+  -kernel build-rock5bplus/zephyr/zephyr.elf \
+  -device loader,file=models/qwen3-0.6b-q8_0.asmbin,addr=0x90000000,force-raw=on
 ```
 
 ```text
-zllm:~$ model load
-zllm:~$ device npu dense w4a8-hq
-zllm:~$ chat
+uart:~$ zllm model load
+uart:~$ zllm device npu dense w4a8-hq
+uart:~$ zllm chat
 you> Explain how a CPU cache works in 3 concise sentences.
 you> /effort high
 you> /stats
