@@ -53,7 +53,7 @@ static int cmd_bench_b64(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 3 || !argv[2][0]) {
-		printf("Usage: bench b64 <max_tok> <base64_utf8>\n");
+		printf("Usage: zllm bench b64 <max_tok> <base64_utf8>\n");
 		return -EINVAL;
 	}
 	int err = 0;
@@ -85,7 +85,7 @@ static int cmd_bench_measure(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[1], 10, &err);
 
 		if (err || v == 0UL || v > MAX_PROMPT_TOKENS) {
-			shell_error(sh, "Usage: bench measure [pp 1..%u] [tg 0..%u]",
+			shell_error(sh, "Usage: zllm bench measure [pp 1..%u] [tg 0..%u]",
 				    MAX_PROMPT_TOKENS, MAX_GEN_TOKENS);
 			return -EINVAL;
 		}
@@ -97,7 +97,7 @@ static int cmd_bench_measure(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[2], 10, &err);
 
 		if (err || v > MAX_GEN_TOKENS) {
-			shell_error(sh, "Usage: bench measure [pp 1..%u] [tg 0..%u]",
+			shell_error(sh, "Usage: zllm bench measure [pp 1..%u] [tg 0..%u]",
 				    MAX_PROMPT_TOKENS, MAX_GEN_TOKENS);
 			return -EINVAL;
 		}
@@ -115,7 +115,7 @@ static int cmd_bench_prefill(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[1], 10, &err);
 
 		if (err || v == 0UL || v > MAX_PROMPT_TOKENS) {
-			shell_error(sh, "Usage: bench prefill [1..%u]", MAX_PROMPT_TOKENS);
+			shell_error(sh, "Usage: zllm bench prefill [1..%u]", MAX_PROMPT_TOKENS);
 			return -EINVAL;
 		}
 		n_prompt = (uint32_t)v;
@@ -154,7 +154,7 @@ static int cmd_bench_profile(const struct shell *sh, size_t argc, char **argv)
 	unsigned long runs = argc == 2 ? shell_strtoul(argv[1], 10, &err) : 3;
 
 	if (err || runs < 1 || runs > 20) {
-		shell_error(sh, "Usage: bench profile [1..20]");
+		shell_error(sh, "Usage: zllm bench profile [1..20]");
 		return -EINVAL;
 	}
 	const char *decode = "CPU Q8";
@@ -207,7 +207,7 @@ static int cmd_bench_batch(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[1], 10, &err);
 
 		if (err || v == 0UL || v > 256UL) {
-			shell_error(sh, "Usage: bench batch [1..256]");
+			shell_error(sh, "Usage: zllm bench batch [1..256]");
 			return -EINVAL;
 		}
 		steps = (uint32_t)v;
@@ -249,4 +249,4 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(bench, &sub_bench, "Throughput & kernel benchmarks", NULL);
+SHELL_SUBCMD_ADD((zllm), bench, &sub_bench, "Throughput & kernel benchmarks", NULL, 0, 0);

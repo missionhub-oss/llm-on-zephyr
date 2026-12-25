@@ -246,7 +246,7 @@ static int run_chat_repl(const struct shell *sh)
 		int rc = ZLLM_SHELL_RUN(ensure_ready_worker, sh, 0, NULL);
 
 		if (rc != 0) {
-			shell_print(sh, "No model loaded; load one first with 'model load'.");
+			shell_print(sh, "No model loaded; load one first with 'zllm model load'.");
 			return rc;
 		}
 	}
@@ -321,7 +321,7 @@ static int cmd_chat_prompt(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2 || argv[1][0] == '\0') {
-		printf("Usage: chat prompt \"<text>\"\n");
+		printf("Usage: zllm chat prompt \"<text>\"\n");
 		return -EINVAL;
 	}
 	const char *text = zllm_extract_prompt_arg(argv[1]);
@@ -347,7 +347,7 @@ static int cmd_chat_effort(const struct shell *sh, size_t argc, char **argv)
 		enum zllm_effort_level lvl;
 
 		if (zllm_engine_parse_effort(argv[1], &lvl) != 0) {
-			shell_error(sh, "Usage: chat effort [off|low|high|xhigh]");
+			shell_error(sh, "Usage: zllm chat effort [off|low|high|xhigh]");
 			return -EINVAL;
 		}
 		(void)zllm_engine_set_effort(lvl);
@@ -364,7 +364,7 @@ static int cmd_chat_maxgen(const struct shell *sh, size_t argc, char **argv)
 		unsigned long v = shell_strtoul(argv[1], 10, &err);
 
 		if (err || v > MAX_GEN_TOKENS) {
-			shell_error(sh, "Usage: chat maxgen [0..%u]", MAX_GEN_TOKENS);
+			shell_error(sh, "Usage: zllm chat maxgen [0..%u]", MAX_GEN_TOKENS);
 			return -EINVAL;
 		}
 		zllm_engine_set_maxgen((uint32_t)v);
@@ -380,7 +380,7 @@ static int cmd_chat_b64(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2 || !argv[1][0]) {
-		printf("Usage: chat b64 <base64_utf8>\n");
+		printf("Usage: zllm chat b64 <base64_utf8>\n");
 		return -EINVAL;
 	}
 	size_t dec_len = 0U;
@@ -399,7 +399,7 @@ static int cmd_chat_buf(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(sh);
 	if (argc < 2) {
-		printf("Usage: chat buf clear | append <b64> | run | bench <max_tok>\n");
+		printf("Usage: zllm chat buf clear | append <b64> | run | bench <max_tok>\n");
 		return -EINVAL;
 	}
 	if (!strcmp(argv[1], "clear")) {
@@ -410,7 +410,7 @@ static int cmd_chat_buf(const struct shell *sh, size_t argc, char **argv)
 	}
 	if (!strcmp(argv[1], "append")) {
 		if (argc < 3 || !argv[2][0]) {
-			printf("Usage: chat buf append <base64_chunk>\n");
+			printf("Usage: zllm chat buf append <base64_chunk>\n");
 			return -EINVAL;
 		}
 		size_t dec_len = 0U;
@@ -454,7 +454,7 @@ static int cmd_chat_buf(const struct shell *sh, size_t argc, char **argv)
 		return zllm_engine_generate_ex(g_prompt_buf, max_tok, false,
 					       true, false, true, true, true);
 	}
-	printf("Usage: chat buf clear | append <b64> | run | bench <max_tok>\n");
+	printf("Usage: zllm chat buf clear | append <b64> | run | bench <max_tok>\n");
 	return -EINVAL;
 }
 
@@ -482,6 +482,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_ARG_REGISTER(chat, &sub_chat,
-		       "Interactive multi-turn chat (no args) or single turn: chat [\"<text>\"]",
-		       cmd_chat_root, 1, SHELL_OPT_ARG_CHECK_SKIP);
+SHELL_SUBCMD_ADD((zllm), chat, &sub_chat,
+		 "Interactive multi-turn chat (no args) or single turn: zllm chat [\"<text>\"]",
+		 cmd_chat_root, 1, SHELL_OPT_ARG_CHECK_SKIP);

@@ -99,4 +99,5 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(model, &sub_model, "Model lifecycle: load | info | unload | verify", NULL);
+SHELL_SUBCMD_ADD((zllm), model, &sub_model, "Model lifecycle: load | info | unload | verify",
+		 NULL, 0, 0);

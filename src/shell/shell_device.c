@@ -71,7 +71,7 @@ static int cmd_device_decode(const struct shell *sh, size_t argc, char **argv)
 		return -ENOMEM;
 	}
 	if (!w4 && !exact && strcmp(argv[1], "q8")) {
-		shell_error(sh, "Usage: device decode <q8|w4|exact|spec>");
+		shell_error(sh, "Usage: zllm device decode <q8|w4|exact|spec>");
 		return -EINVAL;
 	}
 	int rc = zllm_disable_npu_offload();
@@ -123,4 +123,4 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_REGISTER(device, &sub_device, "Compute backend & hardware controls", NULL);
+SHELL_SUBCMD_ADD((zllm), device, &sub_device, "Compute backend & hardware controls", NULL, 0, 0);

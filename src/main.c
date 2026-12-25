@@ -94,7 +94,7 @@ static int run_app(const struct shell *sh, size_t argc, char **argv)
 		sys_poweroff();
 	}
 
-	printf("commands: model | chat | device | bench | train | guard | app | session | help\n\n");
+	printf("commands: zllm <model|chat|device|bench|train|guard|app|session> | help\n\n");
 	return 0;
 }
 
