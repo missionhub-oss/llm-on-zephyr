@@ -21,9 +21,9 @@
 ## Benchmarks
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks-light.svg" />
-  <img alt="zLLM Performance Benchmarks" src="assets/benchmarks-light.svg" />
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks-light.png" />
+  <img alt="zLLM Performance Benchmarks" src="assets/benchmarks-light.png" width="100%" />
 </picture>
 
 ## Quick Start
